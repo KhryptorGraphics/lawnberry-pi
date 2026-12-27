@@ -316,21 +316,39 @@ def _seen(box, confidence=0.6, class_id=0):
 
 
 @pytest.mark.parametrize("whole, middle", [(0.7, 0.4), (0.3, 0.8)])
-def test_what_both_looks_saw_is_one_thing_in_its_sharper_box(whole, middle):
+def test_what_both_looks_saw_is_one_thing_in_a_box_around_both(whole, middle):
     blurred, sharp = [600, 400, 660, 470], [604, 398, 655, 462]
     joined = join_looks([[_seen(blurred, whole)], [_seen(sharp, middle)]], [EYE, MIDDLE], 100)
-    assert joined == [_seen(sharp, max(whole, middle))]
+    assert joined == [_seen([600, 398, 660, 470], max(whole, middle))]
 
 
-def test_what_the_edge_of_the_middle_cuts_off_keeps_its_box_from_the_whole_picture():
+@pytest.mark.parametrize("ends", [800, 797, 795, 760, 620])  # the lower edge of the middle: 800
+def test_somebody_the_middle_cuts_off_is_not_reported_farther_away(ends):
+    """The lower edge of a box says how far away its thing is. The middle ends above the feet of
+    somebody who stands close, and a box that is cut off does not always end exactly there."""
+    person, cut_off = _seen([520, 200, 760, 940], 0.6), _seen([522, 204, 758, ends], 0.8)
+    joined = join_looks([[person], [cut_off]], [EYE, MIDDLE], 100)
+    assert joined == [_seen(person["bbox"], 0.8)]
+
+
+def test_what_goes_on_beyond_the_middle_is_one_thing_with_its_piece_in_there():
     fence = _seen([10, 300, 1270, 420], 0.5)
-    pieces = [_seen([320, 305, 640, 415], 0.6), _seen([700, 310, 959, 410], 0.4)]
-    assert join_looks([[fence], pieces], [EYE, MIDDLE], 100) == [_seen(fence["bbox"], 0.6)]
+    assert join_looks([[fence], [_seen([320, 305, 960, 415], 0.6)]], [EYE, MIDDLE], 100) == [
+        _seen(fence["bbox"], 0.6)
+    ]
     # Seen in the middle only, a piece is better than nothing.
-    assert join_looks([[], pieces[:1]], [EYE, MIDDLE], 100) == pieces[:1]
-    # Six tenths of one person lie in the box of the next: two people, though the edge cuts one off.
-    cut_off, neighbour = _seen([900, 300, 959, 500]), _seen([925, 300, 1010, 500], 0.5)
-    assert join_looks([[neighbour], [cut_off]], [EYE, MIDDLE], 100) == [cut_off, neighbour]
+    piece = _seen([320, 305, 640, 415], 0.6)
+    assert join_looks([[], [piece]], [EYE, MIDDLE], 100) == [piece]
+
+
+def test_no_look_takes_away_what_the_other_one_saw():
+    # Somebody far off, at the edge of the middle, in the box of somebody who stands close.
+    near, far_off = _seen([200, 40, 620, 950], 0.9), _seen([321, 420, 370, 540], 0.55)
+    assert join_looks([[near], [far_off]], [EYE, MIDDLE], 100) == [near, far_off]
+    # Two people whom the whole picture shows as one: the box goes round both of them.
+    both = _seen([620, 300, 990, 700], 0.65)
+    apart = [_seen([770, 300, 960, 700], 0.7), _seen([640, 300, 830, 700], 0.6)]
+    assert join_looks([[both], apart], [EYE, MIDDLE], 100) == [_seen(both["bbox"], 0.7)]
 
 
 def test_things_that_only_lie_close_together_stay_apart():
@@ -342,11 +360,18 @@ def test_things_that_only_lie_close_together_stay_apart():
     assert join_looks([[first, far], [second, other_kind]], [EYE, MIDDLE], 2) == [first, second]
 
 
-def test_one_thing_of_the_whole_picture_is_not_two_in_the_middle():
-    # Two in the middle that both fit one box of the whole picture: the first one uses it up.
-    one, twin = _seen([500, 400, 600, 500], 0.8), _seen([505, 400, 605, 500], 0.7)
-    joined = join_looks([[_seen([502, 400, 602, 500], 0.5)], [one, twin]], [EYE, MIDDLE], 100)
-    assert joined == [one, twin]
+def test_two_boxes_in_the_middle_for_one_thing_become_one():
+    twins = [_seen([500, 400, 600, 500], 0.8), _seen([505, 400, 605, 500], 0.7)]
+    joined = join_looks([[_seen([502, 400, 602, 500], 0.5)], twins], [EYE, MIDDLE], 100)
+    assert joined == [_seen([500, 400, 605, 500], 0.8)]
+
+
+def test_a_thing_goes_to_the_box_it_fits_best():
+    # A dog before a larger one: the middle's box overlaps both by half, one of them by more.
+    large, small = _seen([500, 400, 600, 500], 0.7), _seen([500, 400, 580, 480], 0.4)
+    for whole in ([large, small], [small, large]):
+        joined = join_looks([whole, [_seen([500, 400, 578, 482])]], [EYE, MIDDLE], 100)
+        assert joined == [large, _seen([500, 400, 580, 482], 0.6)]
 
 
 def test_the_second_look_is_only_read_from_a_schema_that_older_decoders_refuse(tmp_path):

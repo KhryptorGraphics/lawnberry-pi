@@ -48,6 +48,8 @@ GOOD = (30.0, 30.0, 70.0, 70.0)  # the box every label draws (40x40, centred in 
 class ScriptedBackend(ev.Backend):
     """Detects an image's box iff ``found(image_index, class_id)``, at ``bbox``."""
 
+    spec = SPEC
+
     def __init__(self, found, classes_of, bbox=GOOD, confidence=0.9):
         self.found, self.classes_of, self.bbox, self.i = found, classes_of, list(bbox), -1
         self.confidence = confidence
@@ -95,15 +97,22 @@ def run_cli(
     write_labels=True,
     backend="onnx",
     confidence=0.9,
+    sizes=((H, W),),
 ):
-    """``eval_detector.main`` on a crafted dataset -> ``(exit code, report or None)``."""
+    """``eval_detector.main`` on a crafted dataset -> ``(exit code, report or None)``. The photos
+    have the ``sizes`` in turn."""
     root = tmp_path / name
     images, labels = _dataset(root, classes_per_image, write_labels=write_labels)
     (root / "m.onnx").write_bytes(b"onnx")
     scripted = ScriptedBackend(found, classes_per_image, bbox, confidence)
+    scripted.spec = spec
     monkeypatch.setattr(ev, "_backend", lambda a, s: scripted)
     monkeypatch.setattr(ev, "_load_spec", lambda a: spec)
-    monkeypatch.setattr(ev, "_read_rgb", lambda p: np.zeros((H, W, 3), dtype=np.uint8))
+
+    def photo(path):
+        return np.zeros((*sizes[int(path.stem) % len(sizes)], 3), dtype=np.uint8)
+
+    monkeypatch.setattr(ev, "_read_rgb", photo)
     out = root / "report.json"
     argv = [
         *("--backend", backend),
@@ -612,6 +621,43 @@ def test_a_model_that_looks_twice_is_not_compared_with_one_that_looks_once(
 
     said = capsys.readouterr().err
     assert rc == 4 and "measured with middle_look False, this run with True" in said
+
+
+def test_a_verdict_on_the_second_look_needs_photos_that_get_one(tmp_path, monkeypatch, capsys):
+    """Photos no larger than the input are looked at once, whatever the sidecar says: the false
+    alarms of the second look would be missing in the gate and in the limits."""
+    spec, limits = dataclasses.replace(SPEC, middle_look=True), tmp_path / "limits.json"
+    for name, flags in {"gate": ["--gate"], "limits": ["--class-limits", str(limits)]}.items():
+        rc, report = run_cli(
+            tmp_path, monkeypatch, covering(12), lambda i, c: True, *flags, *SMALL,
+            name=name, spec=spec, sizes=[(480, 640), (640, 427)],
+        )  # fmt: skip
+        assert rc == 3 and report["verdict"] == "invalid"
+        assert "none is looked at a second time" in capsys.readouterr().err
+    assert not limits.exists()
+
+    # A run that only measures says it too.
+    rc, report = run_cli(tmp_path, monkeypatch, covering(12), name="plain", spec=spec)
+    assert rc == 0 and report["middle_look"] is True and report["looked_at_twice"] == 0
+
+
+def test_the_report_and_the_limits_say_how_many_photos_got_two_looks(tmp_path, monkeypatch):
+    limits = tmp_path / "limits.json"
+    flags = ("--class-limits", str(limits), *SMALL)
+    sizes = [(480, 640), (480, 641), (640, 480)]
+
+    rc, report = run_cli(
+        tmp_path, monkeypatch, covering(12), lambda i, c: True, *flags,
+        spec=dataclasses.replace(SPEC, middle_look=True), sizes=sizes,
+    )  # fmt: skip
+
+    assert rc == 0 and report["looked_at_twice"] == 4
+    assert json.loads(limits.read_text())["looked_at_twice"] == 4
+    # With one look the size of a photo is of no interest.
+    rc, report = run_cli(
+        tmp_path, monkeypatch, covering(12), lambda i, c: True, *flags, name="once", sizes=sizes
+    )
+    assert rc == 0 and report["looked_at_twice"] == 0
 
 
 def test_a_baseline_measured_on_other_ground_truth_is_refused(tmp_path, monkeypatch, capsys):

@@ -111,8 +111,8 @@ ap record --training --clean             # the empty lawn: what is no obstacle
 ```
 
 **Before anything else, one round of 3 minutes:** an orange, yellow, red or blue cord, straight between two pegs, in the
-**longest grass you mow**. Walk toward it from all sides. A few seconds after Ctrl-C the tool says in how many of the
-pictures that count the cord can be made out:
+**longest grass you mow**. Walk toward it from both sides. A few seconds after Ctrl-C the tool says in how many of the
+pictures that count the cord can be made out (those that look along it are left out: there is too little of it in them):
 
 ```
 wire B1-B2: can be made out in 18 of 20 pictures taken 1 to 3 m before it
@@ -150,9 +150,9 @@ python3 -m gpu_host run recording-labels --wait 60 -- \
     --recordings "$DATA/yard_frames" --out "$DATA/datasets/recordings_1"
 ```
 
-The result goes into the next training **next to the photos**: `workshop.train_detector --real PHOTOS --real
-"$DATA/datasets/recordings_1"`. Every picture is in it twice: whole, and its middle as the detector sees it in its second
-look (below). `manifest.json` in it says how many pictures were left out and why. If most say
+The result goes into the next training **next to the photos**: `docs/ai-training-pipeline.md`, "The next training", has the
+commands. Every picture is in it twice: whole, and its middle as the detector sees it in its second look (below).
+`manifest.json` in it says how many pictures were left out and why. If most say
 "cannot be made out", the camera's height or tilt is wrong, the cord was not straight, another line or a shadow lay
 beside it, or its colour is too close to that of the grass.
 

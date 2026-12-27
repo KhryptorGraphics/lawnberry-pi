@@ -74,7 +74,9 @@ A sidecar with ``"middle_look": true`` (schema ``lawnberry-detector/4``) has the
 picture a second time, at the middle without shrinking it. Every backend then does as the mower
 does, and the report says so (``middle_look``). A baseline and the limits hold for the looks they
 were measured with: compare and set the ``logit_offset`` with one look, ask for the second, and
-only then find the limits.
+only then find the limits. That takes photos larger than the model's input, because only those are
+looked at twice: ``looked_at_twice`` says how many were, and ``--gate`` and ``--class-limits``
+refuse a set without any. A photo larger than the mower's picture is shrunk to its size first.
 """
 
 from __future__ import annotations
@@ -135,6 +137,8 @@ from workshop.detector_eval import (
 IMG_EXTS = (".jpg", ".jpeg", ".png")
 # A smaller difference in confidence from the float model moves no threshold noticeably.
 SHIFT_NOTICE = 0.1
+# The longer side of the picture the detector gets on the mower, one eye of the stereo camera.
+PICTURE_PX = 1280
 EXIT_FAILED, EXIT_SETUP, EXIT_DATASET, EXIT_BASELINE = 1, 2, 3, 4
 
 
@@ -159,6 +163,18 @@ def _read_rgb(path: Path) -> np.ndarray:
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
+def _photo(path: Path, spec: DetectorSpec) -> np.ndarray:
+    """A photo to score a model on. For the second look a larger one gets the size of the mower's
+    picture: of a phone's photo it would show a far smaller part than it does on the mower."""
+    rgb = _read_rgb(path)
+    larger = max(rgb.shape[:2]) / PICTURE_PX
+    if not spec.middle_look or larger <= 1:
+        return rgb
+    import cv2
+
+    return cv2.resize(rgb, None, fx=1 / larger, fy=1 / larger, interpolation=cv2.INTER_AREA)
+
+
 def _decode(outputs: dict[str, np.ndarray], spec: DetectorSpec, lbs: list[Letterbox]) -> list[dict]:
     try:
         return decode_looks(outputs, spec, lbs)
@@ -174,7 +190,7 @@ class Backend:
     async def predict_all(self, images: list[Path]) -> AsyncIterator[tuple]:
         """(photo, height, width, detections, ms) for every photo, in order."""
         for img in images:
-            rgb = _read_rgb(img)
+            rgb = _photo(img, self.spec)
             yield img, *rgb.shape[:2], *await self.predict(rgb)
 
 
@@ -243,7 +259,7 @@ class HarBackend(Backend):
         return _decode(heads, self.spec, lbs), ms
 
     async def predict_all(self, images: list[Path]) -> AsyncIterator[tuple]:
-        tensors, fits = zip(*(looks(_read_rgb(img), self.spec) for img in images), strict=True)
+        tensors, fits = zip(*(looks(_photo(i, self.spec), self.spec) for i in images), strict=True)
         heads, ms = self._infer(np.concatenate(tensors, dtype=np.float32))
         at = 0
         for img, lbs in zip(images, fits, strict=True):
@@ -483,6 +499,12 @@ def _gather_evidence(a, spec: DetectorSpec):
         )
         if problems:
             raise DatasetError(problems)
+    if spec.middle_look and (a.gate or a.class_limits):
+        if not any(max(_read_rgb(img).shape[:2]) > spec.input_size for img in images):
+            raise DatasetError(
+                f"no photo is larger than {spec.input_size} pixels, so none is looked at a second "
+                "time (middle_look), and the result would not hold on the mower"
+            )
     baseline = None
     if a.baseline:
         baseline = load_baseline(a.baseline)
@@ -578,12 +600,14 @@ async def run_eval(a, spec: DetectorSpec) -> int:
         _write_report(out, _invalid_report(a, spec, exc))
         raise
     total: dict = {}
+    twice = 0
     times = []
     confidences: list[float] = []
     hits: dict | None = {} if a.class_limits else None
     async with _backend(a, spec) as be:
         async for img, h, w, dets, ms in be.predict_all(images):
             times.append(ms)
+            twice += spec.middle_look and max(h, w) > spec.input_size
             confidences.extend(d["confidence"] for d in dets)
             merge(total, match(dets, to_pixels(rows[img], w, h), a.iou, hits))
     per_class = summarize(total, spec.class_names)
@@ -628,6 +652,7 @@ async def run_eval(a, spec: DetectorSpec) -> int:
         "status": "ok",
         "verdict": result,
         "images": len(images),
+        "looked_at_twice": twice,
         "label_files": len(images),
         "per_class": per_class,
         "gate": gate,
@@ -647,6 +672,8 @@ async def run_eval(a, spec: DetectorSpec) -> int:
             f"{fmt(m['recall']):>7} {fmt(m['precision']):>7}"
         )
     print(f"[eval] {len(images)} images, mean infer {report['mean_infer_ms']} ms -> {out}")
+    if spec.middle_look:
+        print(f"[eval] looked at twice: {twice}; the others are no larger than the model's input")
     if a.gate:
         tier1 = ", ".join(f"{n} {c}" for n, c in gate["tier1_gt"].items())
         print(f"[eval] gate evidence: tier-1 ground truth {tier1} (>= {a.gate_min_gt} each)")
@@ -687,11 +714,13 @@ async def run_eval(a, spec: DetectorSpec) -> int:
                 "and run this again"
             )
     if a.class_limits:
-        _class_limits(a, spec, hits, gt, len(images))
+        _class_limits(a, spec, hits, gt, len(images), twice)
     return EXIT_FAILED if result == "failed" else 0
 
 
-def _class_limits(a, spec: DetectorSpec, hits: dict, gt: dict, images: int) -> None:
+def _class_limits(
+    a, spec: DetectorSpec, hits: dict, gt: dict, images: int, looked_at_twice: int
+) -> None:
     """--class-limits: a confidence limit per class from this run (``detector_eval.class_limits``),
     printed and written as the ``class_conf_thresholds`` a sidecar takes."""
     scored_at = {
@@ -709,6 +738,7 @@ def _class_limits(a, spec: DetectorSpec, hits: dict, gt: dict, images: int) -> N
             **{k: context[k] for k in ("backend", "kind", "model", "model_sha256")},
             **{k: context[k] for k in ("logit_offset", "middle_look", "iou")},
             "images": images,
+            "looked_at_twice": looked_at_twice,
             "class_conf_thresholds": limits,
             "classes": rows,
         },

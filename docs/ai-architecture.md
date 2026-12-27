@@ -270,7 +270,9 @@ high, 3 m in front of the mower, is 15 pixels high in it. With a second look the
 model gets every picture twice: all of it, shrunk, and the 640 x 640 pixels of its middle
 as they are. That is the lane ahead, about 1.7 m to each side 1 m in front of the
 mower and 2.6 m at 3 m (camera 1.5 m high and 2.1 m behind the front edge, 25 degrees down).
-What both looks saw is reported once (`backend/src/drivers/ai/yolo26.py`, `join_looks`).
+What both looks saw is reported once, in a box around both of theirs
+(`backend/src/drivers/ai/yolo26.py`, `join_looks`). So nothing the first look saw is lost, and
+nothing is reported farther away than it would be without the second one.
 
 It is off unless the model's sidecar asks for it:
 
@@ -289,6 +291,9 @@ JPEG loss of a cheap camera added. Found in a single picture, at confidence 0.25
 | people (far away, or lying), 22 to 46 px | 13 % | 44 % |
 | people, 46 to 110 px | 54 % | 78 % |
 
+Against the standard model that ran on the Pi then (YOLO26s, COCO), each at the confidence at which it gives a false
+alarm in 8 of 690 lawn photos: the standard model finds 59 of 100, the yard detector 65, and with the second look 78.
+
 - **False alarms:** on 714 lawn photos it had never seen, it took something else for a person or an animal in seven
   photos instead of four (dry leaves, droppings, a tree trunk), and found 244 instead of 224 of 409 droppings in the
   middle. These are phone photos from close up: the empty-lawn rounds of the approach tests decide.
@@ -299,7 +304,9 @@ JPEG loss of a cheap camera added. Found in a single picture, at confidence 0.25
 - **Order:** measure the `logit_offset` with one look, as the float model is measured. Then ask for the second
   look, and only then find the class limits and do the approach tests: both hold for the looks they were
   made with, and `eval_detector.py` refuses to compare a run with two looks with a baseline of one.
-- A picture no larger than the input is looked at once. That is so for the eyes the Thor gets (640 x 480).
+- **A picture no larger than the input is looked at once.** That is so for the eyes the Thor gets (640 x 480), and for
+  many photos: `eval_detector.py` says how many it looked at twice (`looked_at_twice`) and gives no verdict and no class
+  limits when there are none. Larger photos than the mower's picture it shrinks to 1280 pixels first.
 
 ### Detections on the Thor uplink
 

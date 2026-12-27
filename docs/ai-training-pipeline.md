@@ -173,3 +173,29 @@ learned from real photos only: `google/owlv2-large-patch14-ensemble` and `iSEE-L
 (`workshop/labellers.py`, with their measured scores in `labellers.json`).
 
 How to record: `docs/runbooks/detector-approach-tests.md`, "Pictures to learn from".
+
+### The next training
+
+It starts from the detector there is and learns from the photos and the recordings together. On either GPU machine
+(`docs/gpu-machines.md`), with `LAST` the folder of the last training and `PHOTOS` that of its photos:
+
+```bash
+PY="$(python3 -m gpu_host env training)/bin/python" DATA="$(python3 -m gpu_host data)"
+python3 -m gpu_host run detector-training --wait 60 -- "$PY" -m workshop.train_detector \
+    --model LAST/weights/best.pt --real PHOTOS --real "$DATA/datasets/recordings_1" --epochs 30 --tag yard2
+
+# does it see the cords in recordings it has not learned from?
+NEW="$DATA/models/yolo26s_yard2/weights"
+"$PY" -m workshop.export_detector spec --names-from "$NEW/best.onnx" --tag yard2 --out "$NEW/best.json"
+PYTHONPATH=. "$PY" scripts/eval_detector.py --backend onnx --model "$NEW/best.onnx" --spec "$NEW/best.json" \
+    --images "$DATA/datasets/recordings_1/images/val" --labels "$DATA/datasets/recordings_1/labels/val" \
+    --out "$NEW/recordings.json"
+```
+
+- **How long:** on the Thor 55 minutes a round over 155,000 photos, so 30 rounds take a day and a half. With
+  `--fraction 0.3` it takes three of ten photos and every recording: half a day. Neither has been tried yet.
+- **The best round** (`best.pt`) is chosen half by the classes the mower stops for and half by all of them. In the mean
+  over all 61 classes, the library's rule, a cord that is seen for the first time counts for 0.01, as much as the mean
+  changes from one round to the next. A class with fewer than 20 boxes in the validation set has no say: the photos
+  alone have four of cords.
+- **Then** the conversion for the mower (`scripts/hailo_compile.sh`) and the approach tests. They decide.

@@ -2432,13 +2432,15 @@ before anything was built (epoch 113 of the training that is running; on the pro
 - **1,169 photos it had never seen**, with an animal or a person 22 to 110 pixels high and the blur and noise of a cheap
   camera: 75 of 100 found in a single picture instead of 57. Animals of 22 to 46 pixels 61 instead of 41.
 - **714 lawn photos it had never seen:** something else taken for a person or an animal in seven instead of four.
+- **Against the standard model that runs today**, each at the confidence that gives a false alarm in 8 of 690 lawn photos: it
+  finds 59 of 100, the one in training 65, and with the second look 78.
 
 **What was built.** `"middle_look": true` in a model's sidecar, with its own schema (`lawnberry-detector/4`), so that no older
 decoder runs such a model with one look and nobody notices. Without it nothing changes, and no sidecar has it yet.
 
-- `yolo26.py`: `looks` gives the model both pictures, `join_looks` reports what both saw once. The limits for "the same
-  thing" are measured: 97 of 100 pairs of boxes of one thing overlap by half or more, none of 47,185 pairs of different
-  things does.
+- `yolo26.py`: `looks` gives the model both pictures, `join_looks` reports what both saw once. The limit for "the same
+  thing" is measured: 97 of 100 pairs of boxes of one thing overlap by half or more, 2 in 1,000 pairs of different things
+  of one class.
 - The camera service hands both to the chip in one call. `eval_detector.py` does the same with every backend, and the
   approach tests go through it: what is tested is what will run. A baseline or class limits measured with other looks
   are refused.
@@ -2446,6 +2448,26 @@ decoder runs such a model with one look and nobody notices. Without it nothing c
   shows only a bit of something is left out.
 - `approach_passes.py` says after every round with a cord in how many of the pictures from 3 m to 1 m before it the cord
   can be made out at all. One round of 3 minutes in the longest grass answers the question on which 20 more depend.
+
+**A reviewer tried to break it, and did.** The first version kept the sharper box of the middle, and that of the whole picture
+only where the middle cuts something off, which it told by the box ending within 4 pixels of the edge. Boxes do not always
+end there: on the stored detections of two models 128 things were reported farther away than with one look, somebody whose
+feet are below the middle among them. Now it is a box around both: none is, and the boxes fit as well as before (0.786
+against 0.788 of overlap with those that people drew). He also found that class limits could be measured with two looks
+on photos that only ever get one, and that a cord seen lengthwise counted as "cannot be made out", which would have ended
+the recording of a cord that is plain to see.
+
+**Two traps in the next training, found before it is needed** (`workshop/train_detector.py`):
+
+- `--fraction`, the way to a shorter training, handed the share to the library, which takes the first files by their
+  names. The recordings are named behind the photos: every one of them would have been left out, without a word. The share
+  is taken from the photos now, by their names, and recordings always go in whole.
+- `best.pt` was the round with the best mean over 61 classes. A cord the model has just learned to see counts for 0.01 there,
+  and from one round to the next the mean changes as much. The validation photos hold four cords and two hoses, whose
+  precision is luck. The classes the mower stops for make up half of the score now, and a class with fewer than 20
+  boxes has no say. Tried with the real library on the processor, also over an interruption.
+
+The recipe is in `docs/ai-training-pipeline.md`, "The next training". It has not been run on a real data set yet.
 
 **Wrong about cords.** The second look was begun for them: a cord is less than a pixel wide in the shrunk picture. But the
 finder, which knows where a cord lies, makes out 54 % of 400 drawn cords in the sharp picture and 55 % in the shrunk one.

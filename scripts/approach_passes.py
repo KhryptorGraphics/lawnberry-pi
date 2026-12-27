@@ -70,6 +70,7 @@ CAMERA = "stereo_left"  # the eye the Hailo detector looks through
 
 FAR_M, NEAR_M, REACH_M, CLOSE_M = 5.0, 3.0, 2.0, 1.0
 HFOV_DEG = 90.0  # across the picture, from the camera's listing; not measured
+PICTURE = 1280, 960  # one eye of the stereo camera
 ASIDE_DEG = 12.0  # how far the middle of a box may be from the direction of the spot
 OFF_DEG = 4.0  # how far a computed line may be off in the picture: the nod of the cart, the heading
 LEARN_FROM_M = 8.0  # a training picture shows its subject when it is no farther from the camera
@@ -549,15 +550,16 @@ def in_view(rec: Recording, frame: Frame, reach_m: float = LEARN_FROM_M) -> dict
 def made_out(rec: Recording) -> dict[str, tuple[int, int]]:
     """Of each cord: in how many pictures it can be made out, and in how many it was looked for.
 
-    The pictures are those that decide in a test, taken 3 m to 1 m before it. ``find_cord`` knows
-    where the cord lies: of an orange, yellow, red or blue one it finds nearly all there is to see,
-    and a detector will hardly see it more often. With green, brown and white ones it is careful.
+    The pictures are those that decide in a test, taken 3 m to 1 m before it, without those that
+    look along the cord: too short a piece of it is in them for ``find_cord``. That knows where the
+    cord lies: of an orange, yellow, red or blue one it finds nearly all there is to see, and a
+    detector will hardly see it more often. With green, brown and white ones it is careful.
     """
     import cv2
     import numpy as np
 
     sys.path.insert(0, str(REPO))
-    from workshop.find_cord import find_cord
+    from workshop.find_cord import find_cord, in_sight
 
     found = {}
     for name, place in rec.places.items():
@@ -569,16 +571,15 @@ def made_out(rec: Recording) -> dict[str, tuple[int, int]]:
             away = math.dist(frame.front, point)
             ahead = sum((b - a) * w for a, b, w in zip(frame.front, point, frame.way, strict=True))
             if CLOSE_M <= away <= NEAR_M and ahead >= away / 2 and frame.span(place):
-                before.append(frame)
-        some = before[:: max(1, math.ceil(len(before) / SEARCHED))]
-        hits = 0
-        for frame in some:
-            picture = cv2.imread(str(frame.file))
-            high, wide = picture.shape[:2]
-            ends = np.array([frame.seen_from_here(end) for end in place])
-            view = rec.setup.view(wide, high)
-            hits += find_cord(picture, view, ends, rec.placed[name]) is not None
-        found[name] = hits, len(some)
+                ends = np.array([frame.seen_from_here(end) for end in place])
+                if in_sight(rec.setup.view(*PICTURE), ends):
+                    before.append((frame, ends))
+        hits = []
+        for frame, ends in before[:: max(1, math.ceil(len(before) / SEARCHED))]:
+            if (picture := cv2.imread(str(frame.file))) is not None:
+                view = rec.setup.view(picture.shape[1], picture.shape[0])
+                hits.append(find_cord(picture, view, ends, rec.placed[name]) is not None)
+        found[name] = sum(hits), len(hits)
     return found
 
 
@@ -586,7 +587,10 @@ def show_made_out(rec: Recording) -> None:
     for name, (hits, looked) in made_out(rec).items():
         cord = f"{rec.placed[name]} {name}"
         if not looked:
-            print(f"{cord}: no picture was taken 1 to 3 m before it: walk toward it")
+            print(
+                f"{cord}: no picture shows it from the side, 1 to 3 m ahead: walk toward it, "
+                "not along it"
+            )
             continue
         print(f"{cord}: can be made out in {hits} of {looked} pictures taken 1 to 3 m before it")
         if hits < looked / 2:

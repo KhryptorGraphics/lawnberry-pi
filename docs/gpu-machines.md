@@ -64,7 +64,7 @@ both mowers. `workshop.export_detector` makes what each board runs from it, on t
 ```bash
 PY="$(python3 -m gpu_host env training)/bin/python" DATA="$(python3 -m gpu_host data)"
 python3 -m gpu_host run detector-training --wait 60 -- "$PY" -m workshop.train_detector \
-    --real PHOTOS --real "$DATA/datasets/recordings_1" --model yolo26m.pt --tag yard1
+    --real PHOTOS --real "$DATA/datasets/recordings_1" --model LAST/weights/best.pt --tag yard2
 python3 -m gpu_host run ground-training --wait 60 -- "$PY" -m workshop.train_ground --tag ground_v1
 python3 -m gpu_host run cutline-training -- "$PY" -m workshop.train_cutline train --device cuda …
 scripts/pull_yard_frames.sh                  # the mower's recordings, from this property's Pi
@@ -78,6 +78,7 @@ python3 -m gpu_host run synthetic-pictures -- scripts/isaacsim-headless.sh works
 - **Live detector.** It must answer all the time, so it never waits for the card: `docs/stereo-thor-perception.md`.
 - **Trainings** go on after an interruption (`train_detector --resume`; `train_ground` by giving the same command
   again). Datasets are copied between the machines by hand (`rsync`); the ground dataset may lie in any folder.
+  The detector's next training step by step: `docs/ai-training-pipeline.md`, "The next training".
 - **Labels for the mower's own recordings** (`recording-labels`) need nobody (owner, 2026-12-13): a box is only taken
   where the thing is known to be, or from a model measured to be right about its class; every other picture is left out.
   The detector is trained on the photos and these together: one mower's recordings are too few to train on alone.

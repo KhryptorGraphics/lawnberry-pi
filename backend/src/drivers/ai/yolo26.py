@@ -47,10 +47,9 @@ SPEC_SCHEMA_MIDDLE_LOOK = "lawnberry-detector/4"
 _SCHEMAS = (SPEC_SCHEMA, SPEC_SCHEMA_OFFSET, SPEC_SCHEMA_CLASS_CONF, SPEC_SCHEMA_MIDDLE_LOOK)
 LETTERBOX_FILL = 114
 MAX_LOGIT_OFFSET = 3.0
-# Joining both looks. Of 716 things both had seen, 97 in 100 pairs of boxes overlap by SAME_THING or
-# more, and of 47,185 pairs of different things of one class none does. A box that the edge of the
-# middle cuts off ends within EDGE_PX of it, and lies in the box of the whole thing.
-SAME_THING, EDGE_PX, PART_OF = 0.5, 4.0, 0.8
+# Two boxes of both looks are one thing when they overlap by this much inside the middle: 97 of 100
+# pairs of boxes of one thing do, and 2 of 1,000 pairs of different things of one class.
+SAME_THING = 0.5
 
 
 @dataclass(frozen=True)
@@ -334,15 +333,13 @@ def decode_yolo26(
     return detections
 
 
-def _shared(a: Sequence[float], b: Sequence[float]) -> tuple[float, float]:
-    """How much two boxes overlap: of both together, and of the first alone."""
-    wide = min(a[2], b[2]) - max(a[0], b[0])
-    high = min(a[3], b[3]) - max(a[1], b[1])
-    if wide <= 0 or high <= 0:
-        return 0.0, 0.0
-    first, second = ((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in (a, b))
-    both = wide * high
-    return both / (first + second - both), both / first
+def _common(a: Sequence[float], b: Sequence[float]) -> tuple[float, float, float, float]:
+    """The part that two boxes share; it has no area (:func:`_area`) when they share none."""
+    return max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+
+
+def _area(box: Sequence[float]) -> float:
+    return max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
 
 
 def join_looks(
@@ -350,34 +347,34 @@ def join_looks(
 ) -> list[dict[str, Any]]:
     """The boxes of all looks at one picture, every thing once.
 
-    What both looks saw keeps its box from the middle, which is sharper; where the edge of the
-    middle cuts it off, its box from the whole picture. Its confidence is the higher of the two.
+    What both looks saw gets a box around both of its boxes, and the higher confidence. So nothing
+    the first look saw is lost, and nothing lies farther away than it said: the middle does not see
+    how far down somebody goes on whom its lower edge cuts off.
     """
     if len(found) == 1:
         return found[0]
-    whole, middle = list(found[0]), found[1]
+    whole, middle = found
     part = lbs[1]
     edges = part.left, part.top, part.left + part.src_w, part.top + part.src_h
-    joined = []
+    joined = list(whole)
     for box in middle:
-        cut = any(abs(at - edge) <= EDGE_PX for at, edge in zip(box["bbox"], edges, strict=True))
-        need = PART_OF if cut else SAME_THING
-        best, at = need, None
+        best, at = 0.0, 0
         for i, other in enumerate(whole):
             if other["class_id"] == box["class_id"]:
-                shared = _shared(box["bbox"], other["bbox"])[1 if cut else 0]
-                if shared >= best:
-                    best, at = shared, i
-        if at is None:
+                inside = _common(other["bbox"], edges)
+                both = _area(_common(box["bbox"], inside))
+                share = both / (_area(box["bbox"]) + _area(inside) - both)
+                if share > best:
+                    best, at = share, i
+        if best < SAME_THING:
             joined.append(box)
             continue
-        confidence = max(box["confidence"], whole[at]["confidence"])
-        if cut:  # others that are cut off may belong to it as well
-            whole[at] = whole[at] | {"confidence": confidence}
-        else:
-            del whole[at]
-            joined.append(box | {"confidence": confidence})
-    joined += whole
+        one = joined[at]
+        (x0, y0, x1, y1), (left, top, right, bottom) = one["bbox"], box["bbox"]
+        joined[at] = one | {
+            "bbox": [min(x0, left), min(y0, top), max(x1, right), max(y1, bottom)],
+            "confidence": max(one["confidence"], box["confidence"]),
+        }
     joined.sort(key=lambda det: det["confidence"], reverse=True)
     return joined[:max_det]
 

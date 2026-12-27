@@ -3,6 +3,7 @@ tag's incomplete optimizer-carrying checkpoint may be resumed."""
 
 from __future__ import annotations
 
+import json
 import pickle
 import sys
 import types
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from workshop import train_detector as td
 from workshop.train_detector import (
     recipe_mismatch,
     resume_checkpoint,
@@ -117,6 +119,40 @@ def test_an_interrupted_optimizer_carrying_checkpoint_is_resumed(tmp_path, store
     _checkpoint(tmp_path, store, epoch=9)  # ten epochs done of forty
     (tmp_path / "results.csv").write_text("epoch,loss\n1,1.0\n10,0.9\n")
     assert resume_checkpoint(_args(), tmp_path).name == "last.pt"
+
+
+def test_a_resumed_training_chooses_the_best_round_by_the_same_rule(tmp_path, store, monkeypatch):
+    """The checkpoint carries the best score so far. Under the library's own rule, whose numbers are
+    smaller, no later round could beat it."""
+    _checkpoint(tmp_path, store, epoch=9)
+    (tmp_path / "results.csv").write_text("epoch,loss\n1,1.0\n10,0.9\n")
+    (tmp_path / "dataset").mkdir()
+    recipe = _recipe(tmp_path, dataset={"digest": staged_digest(tmp_path / "dataset"), "stats": {}})
+    (tmp_path / "run_recipe.json").write_text(json.dumps(recipe))
+    calls = []
+
+    class DetectionTrainer:
+        pass
+
+    class YOLO:
+        def __init__(self, weights):
+            self.weights = weights
+
+        def train(self, **kw):
+            calls.append((self.weights, kw))
+            (tmp_path / "weights" / "best.pt").write_bytes(b"w")
+
+    fake, detect = types.ModuleType("ultralytics"), types.ModuleType("detect")
+    fake.YOLO, detect.DetectionTrainer = YOLO, DetectionTrainer
+    monkeypatch.setitem(sys.modules, "ultralytics", fake)
+    monkeypatch.setitem(sys.modules, "ultralytics.models.yolo.detect", detect)
+    monkeypatch.setattr(td, "_finalize", lambda *_: None)
+
+    td._resume(_args(model=None), tmp_path, tmp_path / "dataset", 12, False)
+
+    ((weights, kw),) = calls
+    assert weights == str(tmp_path / "weights" / "last.pt") and kw["resume"] is True
+    assert issubclass(kw["trainer"], DetectionTrainer)
 
 
 def test_a_finished_or_exported_checkpoint_is_never_restarted(tmp_path, store):

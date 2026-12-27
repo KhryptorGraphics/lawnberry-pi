@@ -399,10 +399,10 @@ def test_rounds_with_another_camera_position_are_pointed_out(tmp_path, capsys):
         assert ("1 rounds were recorded with another set-up" in capsys.readouterr().out) == said
 
 
-def a_round_with_a_cord(folder, colour, legs=((0, 0), (0, 21))):
+def a_round_with_a_cord(folder, colour, b1=(-6, 20), b2=(7, 21)):
     """A round toward a cord on a drawn lawn; ``colour`` None: nobody laid it out."""
     root = write_recording(
-        folder, "lesson", list(legs), {"B1-B2": "wire"}, {"B1": (-6, 20), "B2": (7, 21)}
+        folder, "lesson", [(0, 0), (0, 21)], {"B1-B2": "wire"}, {"B1": b1, "B2": b2}
     )
     rec = ap.read_recording(root, Counter())
     rng = np.random.default_rng(0)
@@ -430,14 +430,34 @@ def test_the_operator_learns_at_once_whether_a_cord_can_be_seen_at_all(
     assert "in 0 of 5 pictures" in said and "too few to learn from" in said
 
 
-def test_only_pictures_taken_toward_the_cord_say_whether_it_can_be_seen(tmp_path, capsys):
-    # Away from it, and never nearer than 3 m: no such picture was written, reading one would fail.
+def test_pictures_that_look_along_a_cord_do_not_speak_against_it(tmp_path, capsys, monkeypatch):
+    """It is a dot in them, or a line too short to search: nothing is known about them."""
+    monkeypatch.setattr(ap, "SEARCHED", 100)
+    rec = a_round_with_a_cord(tmp_path, (20, 110, 235), (0, 22), (0, 27))
+    near = [f for f in rec.frames if ap.CLOSE_M <= 22 - f.front[1] <= ap.NEAR_M]
+
+    ((hits, looked),) = ap.made_out(rec).values()
+
+    assert 0 < looked < len(near) and hits == looked
+
+    # A picture that cannot be read is no reason to lose the summary of the round.
+    near[-1].file.write_bytes(b"")
+    assert ap.made_out(rec) == {"B1-B2": (hits - 1, looked - 1)}
+
+
+def test_only_pictures_taken_toward_the_cord_say_whether_it_can_be_seen(
+    tmp_path, capsys, monkeypatch
+):
+    def read(*_):
+        raise AssertionError("looked for a cord that is not ahead")
+
+    monkeypatch.setattr(cv2, "imread", read)
     for name, legs in {"away": [(0, 22), (0, 30)], "far": [(0, 0), (0, 14)]}.items():
         root = write_recording(
             tmp_path / name, name, legs, {"B1-B2": "wire"}, {"B1": (-6, 20), "B2": (7, 20)}
         )
         ap.show_made_out(ap.read_recording(root, Counter()))
-        assert "no picture was taken 1 to 3 m before it" in capsys.readouterr().out
+        assert "no picture shows it from the side, 1 to 3 m ahead" in capsys.readouterr().out
     # What stands on a spot is no line to search for.
     root = write_recording(tmp_path, "spot", [(0, 0), (0, 19)], {"A": "person"}, {"A": (0, 20)})
     assert ap.made_out(ap.read_recording(root, Counter())) == {}
@@ -453,7 +473,7 @@ def test_a_round_ends_with_what_can_be_seen_of_its_cord(monkeypatch, tmp_path, c
     argv = ["record", "--training", "B1-B2=wire", "--folder", str(tmp_path)]
     assert ap.main(argv) == 0
     this_round, _, _ = capsys.readouterr().out.partition("Everything so far:")
-    assert "wire B1-B2: no picture was taken 1 to 3 m before it" in this_round
+    assert "wire B1-B2: no picture shows it from the side" in this_round
 
 
 def test_marking_needs_a_still_antenna_with_an_rtk_fix():

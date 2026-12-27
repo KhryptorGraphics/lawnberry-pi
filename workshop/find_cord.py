@@ -107,6 +107,11 @@ def _line(view: View, ends: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     return np.stack([np.interp(at, length, c) for c in px.T], 1), np.interp(at, length, far)
 
 
+def in_sight(view: View, ends: np.ndarray) -> bool:
+    """Whether enough of the line is in the picture to search it: seen along the cord, it is not."""
+    return _line(view, ends) is not None
+
+
 def _response(lab: np.ndarray, line: np.ndarray, wide: np.ndarray, reach: int):
     """How the colour at every offset from the line differs from the grass left and right of it.
 

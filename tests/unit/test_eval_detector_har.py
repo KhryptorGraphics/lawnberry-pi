@@ -150,6 +150,33 @@ def test_photos_that_are_looked_at_twice_keep_their_own_boxes_too(monkeypatch, t
     assert middle == pytest.approx([572, 180, 620, 244])
 
 
+@pytest.mark.parametrize("spec, seen", [(TWICE, (960, 1280)), (SPEC, (3000, 4000))])
+def test_a_phones_photo_gets_the_size_of_the_mowers_picture(monkeypatch, tmp_path, spec, seen):
+    """640 pixels of 4,000 are a far smaller part of a picture than 640 of the mower's 1,280."""
+    pytest.importorskip("cv2")
+    monkeypatch.setattr(ev, "_read_rgb", lambda p: np.zeros((3000, 4000, 3), np.uint8))
+    _fake_dfc(monkeypatch, _heads(False, [(20, 10)] * (1 + spec.middle_look)))
+    given = []
+
+    class Chip(ev.HefBackend):
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def predict(self, rgb):
+            given.append(rgb.shape[:2])
+            return [], 0.0
+
+    async def sizes(backend):
+        async with backend as be:
+            return [(h, w) async for _, h, w, *_ in be.predict_all([tmp_path / "p.jpg"])]
+
+    assert asyncio.run(sizes(ev.HarBackend(tmp_path / "m.har", spec))) == [seen]
+    assert asyncio.run(sizes(Chip("m.hef", spec))) == [seen] == given
+
+
 def test_the_chip_gets_both_looks_in_one_call():
     pytest.importorskip("cv2")
     fed = []
@@ -283,7 +310,7 @@ def test_the_onnx_looks_twice_one_picture_at_a_time(monkeypatch, tmp_path):
 
         def run(self, outputs, feed):
             fed.append(feed["images"].shape)
-            # The same thing in both looks: at half its size, then as it is.
+            # The same thing in both looks: at half its size, then as it is and a pixel smaller.
             box = [300, 300, 330, 320] if len(fed) == 1 else [281, 280, 339, 322]
             return [np.array([[[*box, 0.4 + len(fed) / 10, HOSE]]], np.float32)]
 
@@ -298,7 +325,7 @@ def test_the_onnx_looks_twice_one_picture_at_a_time(monkeypatch, tmp_path):
     [hose], _ = asyncio.run(go())
 
     assert fed == [(1, 3, 640, 640)] * 2
-    assert hose["bbox"] == pytest.approx([601, 440, 659, 482])
+    assert hose["bbox"] == pytest.approx([600, 440, 660, 482])  # round both
     assert hose["confidence"] == pytest.approx(0.6)
 
 

@@ -189,11 +189,16 @@ def run_main(tmp_path, monkeypatch, recalls, *extra, real=True):
         (data / "images" / f"f{i:03d}.jpg").write_bytes(b"x")
         (data / "labels" / f"f{i:03d}.txt").write_text("7 0.5 0.5 0.1 0.1\n")
 
+    class DetectionTrainer:
+        pass
+
     class FakeYOLO:
         def __init__(self, weights):
             self.weights = weights
 
-        def train(self, **kw):
+        def train(self, trainer, **kw):
+            assert issubclass(trainer, DetectionTrainer)  # which chooses the best round
+            assert "fraction" not in kw  # the library would take the first files, by their names
             weights = Path(kw["project"]) / kw["name"] / "weights"
             weights.mkdir(parents=True, exist_ok=True)
             (weights / "best.pt").write_bytes(b"w")
@@ -201,9 +206,10 @@ def run_main(tmp_path, monkeypatch, recalls, *extra, real=True):
         def val(self, **kw):
             return types.SimpleNamespace(box=FakeBox(recalls), names=dict(enumerate(NAMES)))
 
-    fake = types.ModuleType("ultralytics")
-    fake.YOLO = FakeYOLO
+    fake, detect = types.ModuleType("ultralytics"), types.ModuleType("detect")
+    fake.YOLO, detect.DetectionTrainer = FakeYOLO, DetectionTrainer
     monkeypatch.setitem(sys.modules, "ultralytics", fake)
+    monkeypatch.setitem(sys.modules, "ultralytics.models.yolo.detect", detect)
     monkeypatch.setattr(
         td, "export_hailo_onnx", lambda best, device=None: Path(best).with_suffix(".onnx")
     )
@@ -253,6 +259,21 @@ def test_a_complete_real_validation_run_is_a_pass(tmp_path, monkeypatch):
     manifest = run_main(tmp_path, monkeypatch, recalls)
 
     assert manifest["gate"]["status"] == "passed" and manifest["smoke_sdg_val"] is False
+
+
+def test_a_share_is_taken_from_the_photos_and_written_down(tmp_path, monkeypatch):
+    whole = run_main(tmp_path / "all", monkeypatch, {0: 0.9})
+    half = run_main(tmp_path / "half", monkeypatch, {0: 0.9}, "--fraction", "0.5")
+
+    assert half["hyper"]["fraction"] == 0.5
+    assert 0 < half["datasets"]["train"] < whole["datasets"]["train"]
+    assert half["datasets"]["val"] == whole["datasets"]["val"]
+
+
+@pytest.mark.parametrize("share", ["0", "-0.5", "1.5", "30"])
+def test_a_share_that_is_none_is_refused(tmp_path, monkeypatch, share):
+    with pytest.raises(SystemExit):
+        run_main(tmp_path, monkeypatch, {0: 0.9}, "--fraction", share)
 
 
 def test_the_smoke_split_run_is_never_a_pass(tmp_path, monkeypatch):
