@@ -46,7 +46,7 @@ runs on the processors does not see the card, and also starts while the card is 
 | Part | Installed by | Thor | V100 server |
 |---|---|---|---|
 | `live-detector` (runs while mowing) | `scripts/install_thor_stereo.sh` | card, 28 ms a picture | card when it has room, 97 ms a picture beside a busy language model; else the processors, 190 ms |
-| `detector-training` | `gpu_host install training` | 28.5 GiB, 55 min an epoch (yolo26m, 640 px, batch 32, 155,000 photos) | card; the computing alone does 86 pictures/s and takes 17 GiB, so at least 30 min for the same epoch. No whole training was timed there |
+| `detector-training` | `gpu_host install training` | 28.5 GiB, 55 min an epoch (yolo26m, 640 px, batch 32, 155,000 photos) | card; the computing alone does 86 pictures/s and takes 17 GiB, so at least 30 min for the same epoch. The trainer itself is not proven there yet |
 | `ground-training` | `gpu_host install training` | yes | yes |
 | `cutline-training` | `gpu_host install training` | processor or `--device cuda` | the same |
 | `recording-labels` | `gpu_host install training` | card, about 3 s a picture | installed; speed not measured |

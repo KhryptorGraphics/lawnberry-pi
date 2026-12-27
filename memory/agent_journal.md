@@ -2280,12 +2280,12 @@ keeps its own.
 model that kept the card fully busy: 97 ms a picture (190 ms on 12 processor threads), 500 MiB, the same boxes
 in all 60 photos. When the next model began to load, the detector was gone within a picture and the model got the
 whole card. The labelling is proven on that server's processors, with the Thor's boxes. When the language models left the card
-alone for four minutes, the rest ran there too: the labelling (7 photos in 34 s with loading the model), a short pass
-through both trainers, and the computing of the detector's training. That does 86 pictures a second at batch 32 and takes
+alone for four minutes, more ran there too: the labelling (7 photos in 34 s with loading the model), a short pass through
+the ground trainer, and the computing of the detector's training. That does 86 pictures a second at batch 32 and takes
 17 GiB, without loading photos: at least 30 minutes for an epoch that takes 53 on the Thor (49 pictures a second, all told).
 
-**Not proven**: a whole training's speed there, and Isaac Sim 6.2 rendering. Cosmos-Transfer2.5 cannot run there at all
-(65 GB and bf16).
+**Not proven**: the detector's trainer on that card (it ran in the same test, but how it ended was not kept), with it a
+whole training's speed, and Isaac Sim 6.2 rendering. Cosmos-Transfer2.5 cannot run there at all (65 GB and bf16).
 
 ## 2026-12-26 - A second mower: one property's values out of the code
 
