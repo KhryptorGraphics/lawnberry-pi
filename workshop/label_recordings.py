@@ -19,7 +19,7 @@ Two kinds of recordings are labelled, by what is known about them:
   labelled.
 
 Of both, a picture is left out when both models see something in it that got no box, whatever it is,
-and when somebody may be there.
+when somebody may be there, and when it holds nothing to see (a covered lens): that is no lawn.
 
 The rounds of the approach tests are passed over: a model is examined on them, so it must never
 learn from them.
@@ -53,6 +53,7 @@ from pathlib import Path
 import numpy as np
 
 from scripts import approach_passes as ap
+from yard_perception.blind import sees_nothing
 
 from .classes import CLASSES, NAMES
 from .detector_eval import iou
@@ -520,19 +521,16 @@ def write(out: Path, split: str, name: str, pixels, boxes: list[Box], cut_at: XY
     record.write(json.dumps(row) + "\n")
 
 
-def write_looks(out: Path, split: str, picture: Path, labels: Labels, record) -> int:
+def write_looks(out: Path, split: str, name: str, camera, labels: Labels, record) -> int:
     """A labelled picture as the detector gets it: whole, and its middle. How many that are."""
-    import cv2
-
-    camera = cv2.imread(str(picture))
     height, width = camera.shape[:2]
     below = camera[labels.top :]
-    write(out, split, picture.stem, below, labels.boxes, (0, labels.top), record)
+    write(out, split, name, below, labels.boxes, (0, labels.top), record)
     if (look := second_look(labels, width, height)) is None:
         return 1
     (x0, y0, x1, y1), boxes = look
-    name, at = f"{picture.stem}_middle", (x0, y0 + labels.top)
-    write(out, split, name, below[y0:y1, x0:x1], boxes, at, record)
+    at = (x0, y0 + labels.top)
+    write(out, split, f"{name}_middle", below[y0:y1, x0:x1], boxes, at, record)
     return 2
 
 
@@ -583,10 +581,11 @@ def main(argv: list[str] | None = None) -> int:
                 ]
                 drop_odd_sizes(rec.round, labels)
             for picture, label in zip(rec.pictures, labels, strict=True):
-                if label.why_not:
-                    left_out[label.why_not] += 1
+                camera = None if label.why_not else cv2.imread(str(picture))
+                if camera is None or sees_nothing(camera):
+                    left_out[label.why_not or "nothing to see in the picture"] += 1
                     continue
-                looks += write_looks(a.out, split, picture, label, record)
+                looks += write_looks(a.out, split, picture.stem, camera, label, record)
                 pictures[split] += 1
                 boxes.update(NAMES[box.cls] for box in label.boxes)
     manifest = {

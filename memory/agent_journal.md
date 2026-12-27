@@ -2622,3 +2622,20 @@ camera may stop the mower at all is still open (`docs/tractor-platform.md`, item
 
 **Small things.** The examples in `scripts/teleop.py` and `scripts/pi_install_hailort.sh` named an address of the retired access
 point; they say `PI_ADDRESS` now (R39). `.memtrace/` is one more local tool folder and is ignored now; its counter file was in the repository.
+## 2026-12-27 - Whatever looks through the stereo camera's left eye refuses a picture with nothing to see
+
+#88 gave the detector on the Hailo a rule for a covered lens, the night, or a picture that is the same all over. A reviewer's
+remark on how far that rule reaches led to a look at everything else that uses the same eye. Four more places took such a
+picture for a good one:
+
+| Place | Before | Now |
+|---|---|---|
+| the AI drive loop (`missing_model_input`) | the driving model would have run on a black picture, and the mower driven by its answer | the picture counts as missing: levers neutral, the reason in the navigation status, AI mode ends after `ai_no_prediction_stop_s` |
+| a recording from the Ops page | said nothing; the drive was lost | `missing` names the lens when the recording starts, and at the end in how many frames |
+| a free drive (`scripts/capture_yard_frames.py`) | said nothing | says it at once, also when the pictures are skipped as copies |
+| the labelling of recordings (`workshop/label_recordings.py`) | a black picture became an example of an empty lawn | left out, and counted in `manifest.json` |
+
+The rounds with the cart (`scripts/approach_passes.py`) had the check since 23 December. The simulated camera's picture passes the rule.
+
+**Nothing of this has driven anything:** there is no driving model yet. A mission the Pi drives by itself still never asks a
+camera; that is the open question 20 in `docs/tractor-platform.md`.

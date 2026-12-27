@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from yard_perception.blind import LEFT_LENS_BLIND
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "capture_yard_frames.py"
 SPEC = importlib.util.spec_from_file_location("capture_yard_frames", SCRIPT)
 CAPTURE = importlib.util.module_from_spec(SPEC)
@@ -189,3 +191,42 @@ def test_no_time_limit_when_minutes_is_zero():
         )
         is None
     )
+
+
+def test_a_covered_left_lens_is_said_at_once_and_only_once(tmp_path, monkeypatch, capsys):
+    """Whoever drives must hear it at the start, not from the pictures afterwards.
+
+    A yard that gets brighter to the right and plain black have the same hash: the black pictures
+    are skipped as copies of the yard, and must be reported all the same.
+    """
+    cv2 = pytest.importorskip("cv2")
+    yard = np.tile(np.linspace(0, 255, 1280).astype(np.uint8), (960, 1))
+    noise = np.random.default_rng(1).integers(0, 8, (960, 1280)).astype(np.uint8)
+    black = np.full((960, 1280), 3, np.uint8)
+    pictures = iter([yard, black, black, noise, scene(0), scene(40)])
+    number = iter(range(100))
+
+    async def fetch(sock, cameras, quality):
+        picture = next(pictures, None)
+        if picture is None:
+            return [], ["stereo: no frame"]
+        jpeg = cv2.imencode(".jpg", picture)[1].tobytes()
+        return [{"camera": "stereo_left", "frame_id": str(next(number)), "jpeg": jpeg}], []
+
+    monkeypatch.setattr(CAPTURE, "fetch", fetch)
+    camera = tmp_path / "camera.sock"
+    camera.touch()
+    args = ["--out-root", str(tmp_path / "frames"), "--socket", str(camera), "--minutes", "0.01"]
+    args += ["--cameras", "stereo_left", "--interval", "0.02"]
+    args += ["--min-free-gb", "0", "--gps-url", "http://127.0.0.1:9/"]
+    umask = os.umask(0o077)
+    try:
+        assert CAPTURE.main(args) == 0
+    finally:
+        os.umask(umask)
+
+    assert capsys.readouterr().out.count(LEFT_LENS_BLIND) == 1
+    (session,) = (tmp_path / "frames").iterdir()
+    record = json.loads((session / "session.json").read_text())
+    assert record["skipped"] == {"stereo_left:duplicate": 2}
+    assert record["errors"][LEFT_LENS_BLIND] == 3

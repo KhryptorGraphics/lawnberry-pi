@@ -22,8 +22,15 @@ from fastapi import FastAPI
 
 from backend.src.models.mower_data_frame import HAS_MSGPACK
 from tests.integration.own_process import run_with_the_backend
+from yard_perception.blind import LEFT_LENS_BLIND
 
 COMMANDS = "Lever and blade commands"
+
+
+def _picture(first: int, size: tuple[int, int] = (540, 960)) -> np.ndarray:
+    """One with something to see: from ``first`` on the left to white on the right."""
+    row = np.linspace(first, 255, size[1]).astype(np.uint8)
+    return np.tile(row[:, None], (size[0], 1, 3))
 
 
 def test_a_recording_with_the_simulated_mower(tmp_path):
@@ -218,6 +225,25 @@ async def test_without_the_camera_service_the_rest_is_recorded(page, monkeypatch
     assert frames and frames[-1]["gps"]["latitude"] == 40.0
 
 
+async def test_a_covered_lens_is_said_at_the_start_and_gives_no_pictures(page, monkeypatch):
+    pytest.importorskip("cv2", reason="the recorder scales the pictures with OpenCV")
+    from backend.src.services import recording_sources
+
+    monkeypatch.setattr(page.module, "PICTURES_KEPT", True)
+    monkeypatch.setattr(recording_sources, "_CAMERA_PAUSE_S", 0.0)
+    page.manager.pair = {"left": np.full((540, 960, 3), 3, np.uint8), "right": _picture(0)}
+    started = await _start(page)
+    assert _about(started["missing"], "Stereo camera") == [f"Stereo camera: {LEFT_LENS_BLIND}"]
+    await asyncio.sleep(0.4)
+    page.manager.pair = {"left": _picture(0), "right": _picture(0)}  # the cover is off
+    await asyncio.sleep(0.4)
+    session, frames = await _stop(page)
+    blind = [f for f in frames if f.get("stereo_left_shape") is None]
+    assert 0 < len(blind) < len(frames)
+    [line] = _about(session["missing"], "Stereo camera")
+    assert f"{len(blind)} of {len(frames)}" in line and LEFT_LENS_BLIND in line
+
+
 async def test_where_pictures_cannot_be_kept_none_are_fetched_and_it_is_said(page, monkeypatch):
     monkeypatch.setattr(page.module, "PICTURES_KEPT", False)
 
@@ -237,10 +263,7 @@ async def test_the_thor_can_read_the_pictures_and_the_page_shows_their_shape(pag
     import msgpack
 
     async def pair():
-        return {
-            "left": np.full((960, 1280, 3), 7, np.uint8),
-            "right": np.full((960, 1280, 3), 9, np.uint8),
-        }
+        return {"left": _picture(7, (960, 1280)), "right": _picture(9, (960, 1280))}
 
     page.manager.stereo_camera.capture_frames = pair
     await _start(page)
@@ -258,7 +281,7 @@ async def test_the_thor_can_read_the_pictures_and_the_page_shows_their_shape(pag
 async def test_the_frames_go_to_the_disk_and_not_into_memory(page, monkeypatch):
     """A pair of raw pictures is 3 MB. The backend's unit is killed at 512 MB."""
     monkeypatch.setattr(page.module, "PICTURES_KEPT", True)
-    eye = np.zeros((540, 960, 3), np.uint8)
+    eye = _picture(0)
 
     async def pair():
         return {"left": eye.copy(), "right": eye.copy()}

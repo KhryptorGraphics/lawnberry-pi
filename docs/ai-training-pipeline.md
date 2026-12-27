@@ -31,7 +31,8 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
   battery as the backend last read them (not older than 1 s), both cameras, and under `command` what
   the tractor service last commanded: `left`, `right`, `throttle`, `blade`, `source` (the names of a
   capture's `commands.jsonl`), `authorized` and `age_s`. A value that was not there is null, never 0,
-  and the session's `missing` says what and in how many frames. `action` (`steering`, `throttle`) is
+  and the session's `missing` says what and in how many frames. The stereo camera is `missing` too while
+  its left lens sees nothing (covered, too dark, too bright): the page says so when the recording starts. `action` (`steering`, `throttle`) is
   null: nothing turns the two levers into it yet, so `train_vla.py` skips every such frame and says how
   many. Pictures need `msgpack` and `msgpack-numpy`; without them the file is JSON, has no pictures and
   is not uploaded. The uploader needs `aiohttp`. None of the three is in `pyproject.toml`, and the Pi
@@ -55,7 +56,8 @@ Pi records a mow (perimeter_recorder, manual drive, blade on)
   reads the same values and is skipped when no ToF is fitted (`sensors.tof` in
   `config/hardware.yaml`); the obstacle guard at the lever chokepoint is separate.
 - **Missing inputs are never filled in.** A frame without all nine IMU values, a GNSS
-  position or a camera image is not inferred (`missing_model_input`): the AI loop
+  position or a camera image is not inferred (`missing_model_input`), and a picture with
+  nothing to see (a covered lens, the night) is no image: the AI loop
   counts it (`ai_input_skips`, `ai_input_missing` in the navigation status, e.g.
   "IMU not reading"), applies nothing that tick (levers neutral) and, after
   `ai_no_prediction_stop_s` of such ticks, ends AI mode. The IMU reading has no
@@ -162,6 +164,8 @@ is not enough:
   other way than the cart goes.
 - A picture is left out when both models see something in it that got no box, whatever it is. On 985 photos with
   human boxes that this rule threw away, at least 692 held a thing that would have gone unlabelled.
+- A picture with nothing to see (a covered lens, the night) is left out. It would teach that a black picture is an
+  empty lawn. `capture_yard_frames.py` says so at once when the left lens sees nothing.
 
 Every labelled picture goes into the data set twice, as the detector gets it on the mower: whole, and its middle without
 being shrunk (`docs/ai-architecture.md`, "A second look at the middle"). A middle that shows only a bit of something is

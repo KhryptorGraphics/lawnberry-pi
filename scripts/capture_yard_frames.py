@@ -37,8 +37,9 @@ it has one, so that two mowers' pictures can be joined. Stops after
 frame would take the session past ``--max-gb``, or when no selected camera has produced a new
 frame for ``--give-up-s`` seconds (a camera that keeps returning its cached last frame counts as
 silent). A camera that falls silent while another still works is reported in the status line and
-in ``session.json``. Read-only towards the mower: it sends no motion, blade or camera-setting
-command.
+in ``session.json``. So is a left lens that sees nothing (covered, too dark, too bright), and at
+once when that begins; the labelling leaves such pictures out. Read-only towards the mower: it
+sends no motion, blade or camera-setting command.
 """
 
 from __future__ import annotations
@@ -63,6 +64,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backend.src.core.site import site  # noqa: E402
+from yard_perception.blind import LEFT_LENS_BLIND, sees_nothing  # noqa: E402
 
 CAMERAS = ("picam", "stereo_left", "stereo_right")
 DEFAULT_DATA_DIR = "/apps/lawnberry-pi/data"
@@ -103,6 +105,13 @@ def jpeg_dhash(jpeg: bytes) -> int:
     if gray is None:
         raise ValueError("not a decodable JPEG")
     return dhash(gray)
+
+
+def lens_blind(jpeg: bytes) -> bool:
+    """Whether a picture of the stereo camera's left eye holds nothing to see (a covered lens)."""
+    import cv2
+
+    return sees_nothing(cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_GRAYSCALE))
 
 
 class Deduper:
@@ -404,6 +413,12 @@ async def capture(a: argparse.Namespace) -> int:
                     count(record["errors"], f"{cam}: undecodable JPEG")
                     continue
                 why = dedup.verdict(cam, f["frame_id"], hash_)
+                # Before the copies are skipped: the hash of plain black is that of some yards too.
+                if cam == "stereo_left" and why != "same_frame" and lens_blind(f["jpeg"]):
+                    if LEFT_LENS_BLIND not in record["errors"]:  # at once: the drive has just begun
+                        print(LEFT_LENS_BLIND, flush=True)
+                    count(record["errors"], LEFT_LENS_BLIND)
+                    last_error = LEFT_LENS_BLIND
                 if why:
                     count(record["skipped"], f"{cam}:{why}")
                     continue

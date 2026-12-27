@@ -46,6 +46,7 @@ from backend.src.services.ai_inference_service import (
     load_vla_spec,
     missing_model_input,
 )
+from yard_perception.blind import LEFT_LENS_BLIND
 
 
 @pytest.fixture
@@ -386,8 +387,11 @@ class TestPreprocessing:
         pi_only.stereo_left = None
         pi_only.pi_camera_rgb = np.zeros((48, 64, 3), dtype=np.uint8)
         assert missing_model_input(pi_only) == "no camera image"
+        covered = model_ready_frame()
+        covered.stereo_left = np.full((48, 64, 3), 3, dtype=np.uint8)
+        assert missing_model_input(covered) == LEFT_LENS_BLIND
 
-        for frame in (no_imu, no_gnss, no_image, pi_only):
+        for frame in (no_imu, no_gnss, no_image, pi_only, covered):
             with pytest.raises(MissingModelInput):
                 await service.infer(frame)
         assert service.get_metrics().total_inferences == 0
