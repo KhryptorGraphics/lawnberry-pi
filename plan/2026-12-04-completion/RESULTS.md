@@ -777,3 +777,17 @@ took the PR's board-neutral wording ("this board" instead of "this Orange Pi") o
 - Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The platform stays `enabled: false`.
 - Not measured: anything on the mower. The rule for a covered or dark lens has not met one on the Pi yet; it holds only drives
   that the Thor plans.
+
+## v3.1.0-rc5 on the Pi 5, 2026-12-27 23:43 UTC
+
+- Tag `v3.1.0-rc5` = `366274c6`, `main` after #93. New against rc4: #92 (the records of rc4, the `.env` check that downloads for
+  itself) and #93 (nothing drives, records or learns through a covered lens).
+- Pi 5: installed as `docs/runbooks/deploy.md` says, 23:43 UTC, without an undo. Nothing was built: rc5 changes no setting, unit,
+  database layout, package or page of the dashboard. The camera service, the backend and the frontend were restarted. All five
+  services active, no restart since; `/health` answers; the tilt sensor, both eyes, the Hailo's and the Alta's detector work as before.
+- The installing script now refuses while a model is scored on the Hailo chip (`hef-score`), and waits when that begins during the
+  installation: a restart of the camera service would end that run, and it is not repeated by itself.
+- The Alta keeps rc3 and the clock setting of rc4; rc5 has no change for it.
+- Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The platform stays `enabled: false`.
+- Not measured: anything on the mower. The rule of #93 has not met a covered or dark lens on the Pi: from 20:23 to 23:53 UTC the left
+  eye's picture was read every 20 s (615 times) and was never dark.

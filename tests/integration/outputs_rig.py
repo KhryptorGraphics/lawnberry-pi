@@ -169,8 +169,20 @@ def _app():
 
     @app.post("/rig/drive", include_in_schema=False)
     async def drive() -> dict:
-        """Both levers forward, full throttle, both relays on: what a dead process leaves behind."""
+        """Both levers forward, full throttle, both relays on: what a dead process leaves behind.
+
+        After a held event loop the watchdog latches a stop the moment the loop turns again, and
+        while a stop runs the writer puts neutral in the place of every pulse (``_begin_stop``).
+        The servos are written directly here, not through ``set_levers``, which would refuse: so
+        that stop is let begin and end first. Without the wait the first lever stayed neutral
+        whenever the request overtook the stop.
+        """
         tractor = tractor_module.get_tractor_service()
+        await asyncio.sleep(0.05)  # a stop that is due has begun by now
+        for _ in range(500):
+            if not tractor.stop_pending:
+                break
+            await asyncio.sleep(0.01)
         tractor.state.authorized = True
         tractor.blade_pto.set(True)
         tractor.engine_kill.set(True)

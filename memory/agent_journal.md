@@ -2639,3 +2639,22 @@ The rounds with the cart (`scripts/approach_passes.py`) had the check since 23 D
 
 **Nothing of this has driven anything:** there is no driving model yet. A mission the Pi drives by itself still never asks a
 camera; that is the open question 20 in `docs/tractor-platform.md`.
+## 2026-12-27 - v3.1.0-rc5 is on the Pi; a test of the outputs guard that failed by chance
+
+**Installed.** #92 and #93 are merged, `v3.1.0-rc5` = `366274c6` is on the Pi 5 since 23:43 UTC, without an undo
+(`plan/2026-12-04-completion/RESULTS.md`). Nothing was built; three services were restarted. The script that installs now refuses
+while a model is scored on the Hailo chip, and waits when that begins meanwhile.
+
+**The test.** `test_a_held_event_loop_below_the_limit_does_not_end_the_backend` failed once on GitHub for #93 with the left lever at
+neutral and the right lever and the throttle driven; the same commit passed in the twin run, and the job passed when started again.
+It is not #93. The test holds the event loop for 2.5 s with nothing driven. When the loop turns again the software watchdog
+(window 600 ms) latches an E-stop, and while that stop runs the servo writer puts neutral in the place of every pulse it is given.
+The rig's `/rig/drive` writes the three servos directly, to leave the outputs as a dead process would, and its request comes a
+millisecond or two after the hold: when its first write overtook the stop, the left lever got the stop's neutral and the other two,
+written after the stop had ended, were driven. On the Thor the stop takes about 2 ms; on a slow runner it takes longer. Seen in the
+unit's log: `WATCHDOG TIMEOUT (actuation silent 2527 ms ...)`, `EMERGENCY STOP latched (reason=watchdog_timeout)`, 19 ms later
+`Tractor EMERGENCY STOP: blade off, levers neutral, throttle idle`.
+
+The product does what it should: a command through `set_levers` is refused while a stop is pending, and a queued pulse is
+replaced by neutral. Only the rig steps round that. `/rig/drive` now lets a stop that is due begin and end before it writes
+(`tractor.stop_pending`). No code outside `tests/` changes.
