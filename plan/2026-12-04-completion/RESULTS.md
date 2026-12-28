@@ -800,8 +800,9 @@ took the PR's board-neutral wording ("this board" instead of "this Orange Pi") o
 - On 1,164 held-out photos the chip finds 0.632 of the 3,228 boxes at confidence 0.25 (the float model: 0.643) at the same
   precision, 0.753; of people, pets, wildlife and children together 0.737 (0.751). With `logit_offset` 0.26 no class loses more
   than 0.10 recall against the float model. The table: `docs/autonomy-toolchain-matrix.md`, "The final model on the chip".
-- **Nothing is installed.** No yard model runs on any board. Still to do for this model: the sidecar with the offset, the
-  second look, the class limits and the approach tests (R34, on hold).
+- **Nothing is installed.** No yard model runs on any board. The run with the offset is the one that decides, and it passed.
+  Still to do for this model: the second look, the class limits and the approach tests (R34, on hold), and then installing
+  it with the corrected sidecar.
 - **The rule of #93 met its first dark picture on the Pi.** At 04:24:50 UTC the light went off in the room where the mower's
   camera stands. Between two readings 20 s apart the mean grey of the left eye's picture fell from 22.7 to 2.5; the rule said
   "sees nothing", and the detector went from live to stale with "the left lens of the stereo camera sees nothing: is it covered,

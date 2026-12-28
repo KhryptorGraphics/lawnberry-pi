@@ -563,8 +563,10 @@ The 1,164 held-out photos with 3,228 boxes of the trial above. Found: a box of t
   the threshold 0.25 was measured.
 - On the chip `person` loses recall and `child` gains it, with more wrong `child` boxes (87, 129, 164). Both are hard-stop
   classes. Whether the chip calls some adults children has not been looked at.
-- **Nothing is installed.** The Pi runs the zoo model. Steps 3 and 4 of "For every HEF" are still to do for this model:
-  the sidecar with schema `/2` and the offset, the second look, the class limits, and the approach tests (R34, on hold).
+- **Nothing is installed.** The Pi runs the zoo model. Of "For every HEF", steps 1 to 3 are done: the run that decides is
+  the `HEF +0.26` column, made with schema `/2` and the offset, and it passed `--baseline`. The sidecar beside the HEF is
+  still schema `/1`; the corrected one is `corrected.json` in the folder below, and it is the one to install. Step 4 is
+  open: the second look, the class limits, and the approach tests (R34, on hold).
 
 Files: `~/lawnberry-data/experiments/final_hef/real_v2_8c9b4e7e80b0_150ep_final/` (`score.txt`, `chip.txt`, the three
 reports) and `~/lawnberry-data/research/detector_v3/README.md`, section 9.
