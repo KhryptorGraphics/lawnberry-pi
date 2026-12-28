@@ -53,6 +53,9 @@ def _args(**extra):
         "batch": 32,
         "seed": 1,
         "patience": 12,
+        "save_period": 10,
+        "hyp": {},
+        "ignore_bands": "auto",
     }
     values.update(extra)
     return SimpleNamespace(**values)
