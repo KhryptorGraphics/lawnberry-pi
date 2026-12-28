@@ -2731,3 +2731,16 @@ named with it; the script says so. `--start-names objects365` copies the class r
 
 **Not in this change:** the corpus with the ignore files, the Open Images photos that were lost between the two corpora, and any
 measured gain. The findings and the plan: `docs/ai-training-pipeline.md`, "The next training".
+
+## 2026-12-27 - The round called 113 was round 115
+
+The numbers of 26 December for cords and for the second look at the middle of the picture were said to come from "epoch 113" of
+the running training. They came from round 115. The copy of `best.pt` taken that day and the copy taken on 27 December are the
+same file (SHA-256 `5ac37856ec54dac8...`), its own counter says epoch 114 counted from 0, and `results.csv` has the best score
+in its row 115 (0.3203). The finished training's `best.pt`, the one converted for the chip, holds the same weights with the
+optimizer removed: the small-things test gave the same output file byte for byte with both. So those numbers are the finished
+model's, and nothing measured changes; only the name was wrong by two rounds. `docs/ai-architecture.md` is corrected; the
+journal entries of 26 December keep their wording.
+
+Measured the same evening with the head the chip gets, on the same weights: 65 of 100 small people and animals found with one
+look and 79 with two, at 8 false stops on 690 lawn photos, the same as with the other head.

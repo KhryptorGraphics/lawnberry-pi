@@ -298,7 +298,8 @@ It is off unless the model's sidecar asks for it:
 "schema": "lawnberry-detector/4", "middle_look": true
 ```
 
-Measured on 2026-12-26 with epoch 113 of the yard detector's training, on 1,169 photos it had
+Measured on 2026-12-26 with round 115 of the yard detector's training (the round that stayed its best and was
+converted for the chip; first written here as epoch 113, see the journal of 2026-12-27), on 1,169 photos it had
 never seen, with an animal or a person as small as in the mower's picture, in its middle; blur,
 noise and JPEG loss of a cheap camera added. Found in a single picture, at confidence 0.25:
 
