@@ -2711,7 +2711,8 @@ the manifest names the head. A run started before this resumes and is validated 
 
 **Silence was read as "nothing there".** The photos come from sources that label different things. Of 155,102 training photos,
 95 of 100 say nothing about signs, 96 nothing about poles, 97 nothing about toys; the library trains every spot without a box as
-background for every class. Counted only where a photo can tell, the same model scores 0.42 instead of 0.31. A source can now
+background for every class. On the photos that are complete for a class, the 15 classes that have such photos score 0.49 instead
+of the 0.45 the trainer counts for them; for 13 more classes no photo can tell, and their score is not known. A source can now
 carry `ignore/` files: boxes where the photo does not say whether a class is there (`workshop/ignore_bands.py`). They travel
 through mosaic and scaling as extra rows with the class id raised by 61, never reach the box assigner, and switch the class loss
 off where an anchor lies inside one and no real box claims it. Without ignore rows the loss equals the library's to the last bit.
