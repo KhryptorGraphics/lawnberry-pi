@@ -45,7 +45,11 @@ PARTS = (
         name="detector-training",
         what="trains the yard detector",
         environment="training",
-        files=("workshop/train_detector.py", "workshop/export_detector.py"),
+        files=(
+            "workshop/train_detector.py",
+            "workshop/export_detector.py",
+            "workshop/ignore_bands.py",
+        ),
         thor=How(30_000, "yolo26m, 640 px, batch 32"),
         v100=How(30_000, "yolo26m, 640 px, batch 32: the whole card, for days"),
     ),

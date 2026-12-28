@@ -2697,33 +2697,36 @@ leave the mower's units alone. Nothing was changed on the Pi. `plan/2026-12-04-c
 
 **The rule of #93** lets go by itself: the camera service that began with the rule's message when the power came back on
 28 December was live two hours later, with no restart between.
+## 2026-12-27 - The trainer scores the head the chip gets, and can leave a doubtful spot alone
 
-## 2027-01-01 - The yard detector on the Pi; its tuned file; the ground model on the chip; the Alta's first candidate
+The yard detector of December (`real_v2`, 150 rounds, five days) ended at 0.32 mAP50-95 on its validation photos. A look at where
+the score is lost found four things; two of them are in the trainer and are repaired here. Nothing was trained with this yet.
 
-**Installed as the advisory stereo detector.** `real_v3_full_r21_final` (rc2; yard detector, 61 classes, YOLO26m,
-round 21) replaced the zoo YOLO26s on the Pi 5's Hailo-8L at 00:17 CST on the owner's word of 29 December. Its
-model card: `docs/models/yard-detector.md`. Advisory grade; the gate pass (P4) gave no verdict because `wire` has
-4 of the 150 labelled boxes it needs, so person, child and pet stay marked below gate and `wire` not measurable.
-Its full training stopped by its rule at round 40 (rounds 26, 31, 36 no better than 21; `last.pt` and `best.pt`
-scored worse too), so round 21 stays the run's choice. The tuned conversion (level 2, fine-tuning on the V100's
-card, comparison layers named by hand after the default picked a split layer) passed its emulation screen on
-1 January; two chip passes on 2 January decide whether it replaces rc2 under a rule the owner approved before
-any chip number existed. Details: `docs/autonomy-toolchain-matrix.md`, "The yard detector installed..."; data
-folder `experiments/release/`.
+**The training scored a head the chip does not get.** YOLO26 has two outputs: one that needs duplicate removal and one that does
+not. The export for the Hailo holds the second. Ultralytics 8.4.232 validates the first unless `nms=False` is passed, and
+`workshop/train_detector.py` did not pass it. So the curve, the choice of `best.pt` and the early stop followed the wrong head; on
+the right one round 115 scores 0.308, not 0.320. The loss columns of `results.csv` were the right head's all along, which is how
+the two could be told apart. The trainer passes `nms=False` now, the final validation too (a checkpoint does not remember it), and
+the manifest names the head. A run started before this resumes and is validated the old way.
 
-**The ground-type model on the chip** (1 January): scores accepted against the ONNX and 22.0 ms a picture alone;
-beside the detector in service 12.6 / 12.6 a second on one VDevice. Not in service: the camera service holds one
-model today, so running it is a backend change with its own review. Card: `docs/models/ground-type.md`.
+**Silence was read as "nothing there".** The photos come from sources that label different things. Of 155,102 training photos,
+95 of 100 say nothing about signs, 96 nothing about poles, 97 nothing about toys; the library trains every spot without a box as
+background for every class. Counted only where a photo can tell, the same model scores 0.42 instead of 0.31. A source can now
+carry `ignore/` files: boxes where the photo does not say whether a class is there (`workshop/ignore_bands.py`). They travel
+through mosaic and scaling as extra rows with the class id raised by 61, never reach the box assigner, and switch the class loss
+off where an anchor lies inside one and no real box claims it. Without ignore rows the loss equals the library's to the last bit.
 
-**The Alta's first candidate** (`lb_alta_md_v1`, `docs/models/alta-candidate.md`): trained on the V100 (5 QAT
-epochs after 60), exported uint8 416 px, the `--correct 0` file passes the export check (98 and 99 of 100 photos
-against 95), 93 of 99 operations on the NPU. At a floor of 0.25 it finds 32.6 of 100 small people and pets with a
-false stop on 17 of 690 lawn photos against the stock SSDLite's 47.8 with 352. Not installed: its board test
-waits for the Alta's quiet week (2 January 13:07 CST); the install has a rehearsed script and rollback.
+| Checked on the processor, 2 rounds, 32 photos with 205 ignore rows | Result |
+|---|---|
+| `args.yaml` | `nms: false`, `save_period: 1`, `optimizer: MuSGD`, `lr0: 0.0005` |
+| class rows from the Objects365 start weights | 14 of 61 copied (6 before); pet, planter and tool equal dog, potted plant and shovel; our flower bed no longer takes their furniture bed |
+| ignore rows | 205 reach the loss, none the assigner |
+| the saved weights | load without this repository; no trace of the module in the file |
 
-**A wire test set** (`research/wire_test/`): 231 wire boxes (4 in E, 77 real cords from Visual Genome, 150 drawn
-on held-out lawns). The original model finds 73 of the 150 drawn and 1 of the 77 real on the processors; the chip
-gate runs on 2 January.
+**Three smaller things.** `--save-period` keeps every tenth round, because only two were kept of the five days and "best" was
+chosen by jumps as large as one rare class. `--hyp KEY=VALUE` hands a setting to the library: the run used the rate for training
+from nothing (0.01), 12 to 55 times the makers' own for trained start weights. The library ignores `lr0` unless an optimizer is
+named with it; the script says so. `--start-names objects365` copies the class rows of classes the start weights name differently.
 
-`AGENTS.md` and the documents above now name the installed model. Built on the records of #94, merged to `main`
-as `b99eb912` on 1 January 2027.
+**Not in this change:** the corpus with the ignore files, the Open Images photos that were lost between the two corpora, and any
+measured gain. The findings and the plan: `docs/ai-training-pipeline.md`, "The next training".
