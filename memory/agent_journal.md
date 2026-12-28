@@ -2658,3 +2658,21 @@ unit's log: `WATCHDOG TIMEOUT (actuation silent 2527 ms ...)`, `EMERGENCY STOP l
 The product does what it should: a command through `set_levers` is refused while a stop is pending, and a queued pulse is
 replaced by neutral. Only the rig steps round that. `/rig/drive` now lets a stop that is due begin and end before it writes
 (`tractor.stop_pending`). No code outside `tests/` changes.
+
+## 2026-12-28 - The finished yard detector on the Pi's chip; a dark room; two hours without the Pi
+
+**The detector.** `real_v2` ended its 150 rounds on 27 December. The chain that follows it took round 115, the better of the two
+rounds kept, judged by the head the chip gets, converted it on the workshop's processor at the first try (4 h 23 min) and scored
+it on the Pi's Hailo-8L while the live detector was off for 3 minutes. On 1,164 held-out photos the chip finds 0.632 of the boxes
+at 0.25 against the float model's 0.643, at the same precision; with `logit_offset` 0.26 no class loses more than 0.10 recall.
+The trial model of round 6 had needed 1.07 and lost a third of what its float model found: a trained model converts far better.
+The compiler's emulation had said 0.635 and 0.27. `docs/autonomy-toolchain-matrix.md`, "The final model on the chip".
+**Nothing is installed**: the Pi runs the zoo model, and no yard model goes live before the approach tests (R34).
+
+**A dark room.** The rule of #93 had not met a dark picture on the Pi. It did at 04:24:50 UTC, when the light went off where the
+camera stands: the left eye's mean grey fell from 22.7 to 2.5 between two readings, the detector went from live to stale with the
+rule's message, and stayed so without a flicker. The way back with the light has not been seen yet.
+
+**The Pi 5 was off for two hours** (00:11 to 02:09 UTC). Its log ends with the second of two "Undervoltage detected!" lines
+65 seconds apart, the only ones since 20 December, and shows no shutdown. `v3.1.0-rc5` has no part in it; its supply does. It came
+back as it was after the install. `plan/2026-12-04-completion/RESULTS.md`, last section.

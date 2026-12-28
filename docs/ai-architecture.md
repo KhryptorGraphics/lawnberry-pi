@@ -6,13 +6,13 @@
 
 The mower's AI today is two advisory object detectors. The code can also drive from a Vision-Language-Action (VLA) model on the Hailo-8L, but no VLA model has been trained, so AI mode cannot start on the mower.
 
-| Model | State on 2026-12-24 |
+| Model | State on 2026-12-28 |
 |-------|---------------------|
 | YOLO26s (COCO) on the Pi's Hailo-8L | running |
 | SSDLite MobileDet (COCO) on the Alta's NPU | running |
-| Yard detector, 61 classes (`alta-npu-detections.md`) | in training on the Thor; runs nowhere |
+| Yard detector, 61 classes (`alta-npu-detections.md`) | trained; converted for the Hailo-8L and scored on the Pi's chip (`autonomy-toolchain-matrix.md`, "The final model on the chip"); runs nowhere |
 | Cut-line segmenter (`alta-cutline.md`) | trained on public data; not installed |
-| Ground-type model (below) | training waits for the yard detector |
+| Ground-type model (below) | in its first training on the Thor since 2026-12-27 |
 | VLA (below) | not trained; code only |
 
 ## Architecture Diagram
@@ -229,8 +229,8 @@ never silent.
 
 ### Ground-type model (GPU machine, not on the mower)
 
-`ground_v1` labels each pixel with one of 13 ground classes (`yard_perception/ground.py`). It is
-not trained yet: `thor-ground-v1.service` on the Thor waits for the yard detector to free the GPU.
+`ground_v1` labels each pixel with one of 13 ground classes (`yard_perception/ground.py`). Its
+first training runs on the Thor since 2026-12-27 (`thor-ground-v1.service`, 100 rounds).
 When its training ends, `thor-ground-v1-after.service` copies the best checkpoint, exports it to
 ONNX (scores per 8 x 8 cell of a 640 x 640 letterboxed picture), checks the export and scores it on
 held-out pictures; the report will be `~/lawnberry-data/experiments/ground_v1/result/REPORT.md`.

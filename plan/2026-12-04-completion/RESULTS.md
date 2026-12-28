@@ -791,3 +791,25 @@ took the PR's board-neutral wording ("this board" instead of "this Orange Pi") o
 - Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The platform stays `enabled: false`.
 - Not measured: anything on the mower. The rule of #93 has not met a covered or dark lens on the Pi: from 20:23 to 23:53 UTC the left
   eye's picture was read every 20 s (615 times) and was never dark.
+
+## The yard detector on the Pi's chip, the first dark picture, and two hours without the Pi: 2026-12-28, 00:10 to 06:50 UTC
+
+- **The yard detector.** The training of the 61-class detector (`real_v2`) ended on 27 December after 150 rounds. Its round 115
+  was converted for the Hailo-8L on the workshop's processor (01:15 to 05:38 UTC, at the first try) and scored on the Pi 5's
+  chip from 06:46:07 to 06:49:07 UTC. The live detector was off for those 3 minutes and is back with the zoo model.
+- On 1,164 held-out photos the chip finds 0.632 of the 3,228 boxes at confidence 0.25 (the float model: 0.643) at the same
+  precision, 0.753; of people, pets, wildlife and children together 0.737 (0.751). With `logit_offset` 0.26 no class loses more
+  than 0.10 recall against the float model. The table: `docs/autonomy-toolchain-matrix.md`, "The final model on the chip".
+- **Nothing is installed.** No yard model runs on any board. Still to do for this model: the sidecar with the offset, the
+  second look, the class limits and the approach tests (R34, on hold).
+- **The rule of #93 met its first dark picture on the Pi.** At 04:24:50 UTC the light went off in the room where the mower's
+  camera stands. Between two readings 20 s apart the mean grey of the left eye's picture fell from 22.7 to 2.5; the rule said
+  "sees nothing", and the detector went from live to stale with "the left lens of the stereo camera sees nothing: is it covered,
+  or is it too dark or too bright?". All 105 readings to 04:59 UTC said the same and none flickered; the detector still said so
+  at 06:50 UTC. The picture is a dark room with one small lamp. Not seen yet: the way back when the light returns.
+- **The Pi 5 was off from 00:11 to 02:09 UTC.** Its own log says "Undervoltage detected!" at 00:10:20 and at 00:11:25, the only
+  such lines since 20 December, and ends there, without a shutdown; the Alta saw the cable to it go dead a second later. Its
+  HaLow radio stayed associated to the access point meanwhile. It started again at 02:09:06 UTC; how is not on record. After it:
+  `v3.1.0-rc5`, every service active, 5.0 V at the input, no throttle flag, the latched faults of every restart. The Pi's
+  supply needs a look before anything drives.
+- Not measured: anything on the mower.
