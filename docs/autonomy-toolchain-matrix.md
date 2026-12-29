@@ -14,8 +14,20 @@ conda environment `$LB/env` with them. What this file says about those is a reco
 **Moved on the Thor:** GR00T N1.7, Cosmos and 3DGRUT are in `/home/kp/thor-nvidia/nvidia-sim`; the folder this file
 names, `~/thordrive/nvidia-sim`, is a link to it. The owner deleted it on 2026-12-23 to free that disk, and it came
 back from his backup of 2026-12-03 the day after: every file was compared with the backup, and the programs and
-models load on the processors. They have not run on the card since, which is training. Another 43 GB of Cosmos are in
-`/home/kp/cosmos-work`. `~/thordrive/isaacsim` is gone; Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
+models load on the processors. Another 43 GB of Cosmos are in `/home/kp/cosmos-work`. `~/thordrive/isaacsim` is gone;
+Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
+
+On the card all three pass again: 2026-12-28, 20:06 to 20:38 UTC, with nothing else on the card and 6 to 14 of the 14
+cores busy. Each check repeats a result this file records and compares.
+
+| Tool | What ran | Result |
+|---|---|---|
+| GR00T N1.7 (stand-in backbone) | one action chunk (1, 40, 17), all finite; median time of each way to run it | PyTorch 163.7 ms, TensorRT bf16 155.2 ms, TensorRT NVFP4 70.7 ms. Recorded in October: 176.2 / 167.9 / 72.4; the check allows a quarter more |
+| 3DGRUT | the recorded garden checkpoint rendered; 300 training steps | PSNR 26.785 on 24 test views, as recorded; loss 0.315 at the start, 0.163 at the end |
+| Cosmos 3 | Reasoner (Edge), Transfer (Nano), the augment step on two SDG frames | 740 tokens in 13.7 s, the answer begins as recorded; 121 frames 832x480 in 343 s, 34.7 dB PSNR to the recorded video; 2 of 2 frames kept by the geometry check |
+
+A run the day before (2026-12-28, 01:35 UTC), beside heavy processor jobs, gave GR00T's right answers at medians of
+256.4 / 255.1 / 182.4 ms, and failed for that alone. A timing on this machine needs free processors, not only a free card.
 
 ## Hosts
 

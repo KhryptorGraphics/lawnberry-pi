@@ -2675,4 +2675,25 @@ rule's message, and stayed so without a flicker. The way back with the light has
 
 **The Pi 5 was off for two hours** (00:11 to 02:09 UTC). Its log ends with the second of two "Undervoltage detected!" lines
 65 seconds apart, the only ones since 20 December, and shows no shutdown. `v3.1.0-rc5` has no part in it; its supply does. It came
-back as it was after the install. `plan/2026-12-04-completion/RESULTS.md`, last section.
+back as it was after the install. `plan/2026-12-04-completion/RESULTS.md`, the section of 2026-12-28.
+
+## 2026-12-29 - The ground model is trained; the restored tools pass on the card; the Pi lost power again and restarts its own services
+
+**The ground-type model.** `ground_v1` ended its first training on 28 December (100 rounds, 17.5 hours on the Thor). On 5,519
+held-out pictures of 9 public sources it calls 5.6 % of the ground a mower must not drive on drivable (3.0 % counting only what
+does damage) and 5.4 % of the drivable ground not drivable. Soil, drop-offs, holes and beds are its weak classes. No picture is
+from the mower's camera, and the same pictures chose the checkpoint. It is exported to ONNX, not compiled for the Hailo, and
+nothing steers or stops by it. `docs/ai-architecture.md`, "Ground-type model".
+
+**GR00T, Cosmos and 3DGRUT** ran on the Thor's card for the first time since they came back from the backup, and all three
+pass with their recorded results. A first GR00T run beside heavy processor jobs had the right answers at up to 2.5 times the
+recorded time: a timing on the Thor needs free processors, not only a free card. `docs/autonomy-toolchain-matrix.md`,
+"Moved on the Thor".
+
+**The Pi 5** was without power from 28 December 14:25 UTC to 29 December 18:18 UTC, this time without an undervoltage line
+before its log ends. And its daily package update restarted the camera service and the backend twice in two days, by all signs
+through `needrestart`: after a library is replaced, the services that have it loaded are started again, and nothing tells it to
+leave the mower's units alone. Nothing was changed on the Pi. `plan/2026-12-04-completion/RESULTS.md`, last section.
+
+**The rule of #93** lets go by itself: the camera service that began with the rule's message when the power came back on
+28 December was live two hours later, with no restart between.
