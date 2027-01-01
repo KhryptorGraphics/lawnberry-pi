@@ -29,6 +29,20 @@ The owner explicitly rejected mandatory manual reauthorization following a recov
 
 **Conflict with current architecture:** The master document, `AGENTS.md`, and current peer-link behavior require human rearming following controller loss/restart (existing R36). Update the applicable owner ruling and reconcile the peer-fault state machine with the separate persistent emergency-stop state before changing code.
 
+### Controller state/authority summary
+
+| Condition | Required response | Status |
+|---|---|---|
+| Pi 5 and Alta healthy | Pi 5 has normal primary control; Alta has the same independent steering and blade-PTO actuation capabilities needed for redundant control and monitors the Pi. | Owner-confirmed |
+| Pi 5 fails | Alta independently stops movement and disengages the PTO; the failed Pi is not needed to issue or complete the stop. | Owner-confirmed |
+| Alta fails | Pi 5 independently stops movement and disengages the PTO; the failed Alta is not needed to issue or complete the stop. | Owner-confirmed |
+| Both controllers healthy again after peer fault | Restore peer-fault authorization automatically once recovery is verified; no manual reauthorization solely for this fault. | Owner-confirmed; recovery verification design pending |
+| Controllers lose contact while both remain powered | Design for a safe stop without competing motor/actuator commands; validate this case explicitly. | Proposed implementation requirement |
+| Unrelated emergency-stop or other active safety inhibit | Keep this separate from automatic peer-fault recovery. | Proposed safety boundary |
+| Both controllers fail | No protection from the two software controllers can be assumed; evaluate independent protective measures. | Known gap |
+
+The controller capability requirement concerns actuator access and safe shutdown, not an assumption that the Pi 5 and Alta have identical compute or sensor hardware. Whether independent throttle authority is also required and exactly how the existing servo multiplexers arbitrate the controllers remain discussion items.
+
 ## 2. Architecture review recommendations — not yet owner-approved
 
 | ID | Area | Recommendation / issue to evaluate |
