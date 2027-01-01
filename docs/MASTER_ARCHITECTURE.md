@@ -3,7 +3,7 @@
 **Scope.** This is the single reference for how the whole LawnBerry Pi system is put together: the physical
 platform, the controllers and their link, the backend and its services, the safety chain, perception and models, the
 operator surfaces, data and persistence, the training/release toolchain, and the deployment/CI model. It is written
-from the code and documents in this repository at `main` (`d4593775`, 2 January 2027). Where any other document
+from the code and documents in this repository at `main` (`d4593775`, 1 January 2027). Where any other document
 disagrees with the code, the code wins and this file should be corrected in the same change.
 
 **Read this first — the short version.** LawnBerry Pi v3 is the control software for one autonomous conversion: a
@@ -453,14 +453,14 @@ length, magic+version, valid MAC (`compare_digest`), `boot_id != 0`, reserved bi
 | 2 | Libre Alta NPU (VIPNano-QI, Teflon) | Stock SSDLite MobileDet (COCO) at 5 fps; cut-line model not installed | `alta_npu/{feed,detector,stream,service}.py`, `peer_detector_service.py` |
 | 3 | Thor / V100 | Code complete, not running (no calibration; front edge unmeasured) | `thor/stereo_sense/*`, `stereo_relay/`, `thor_stereo_service.py`, `vision_obstacle_guard.py` |
 
-### 8.2 Model inventory (state on `main`, 2 Jan 2027)
+### 8.2 Model inventory (state on `main`, 1 Jan 2027)
 
 | Model | Where | State |
 |---|---|---|
 | Yard detector `real_v3_full_r21_final` (rc2; YOLO26m, 61 classes, 640 px, round 21/60 of `real_v3_full`) | Pi Hailo | **Installed**, setting C (offset 0.39, 0.25, one look): advisory grade; P4 no verdict. 51.0 ms/picture, 14.4 analysed pictures/s live (floor 5) |
-| Tuned conversion rc3 `rc3_real_v3_r21_tuned` (same ONNX, level-2 HEF) | Pi Hailo | Candidate; emulation screen passed (mean AP50 0.5241 vs rc2 0.5092; hard-stop 0.758 vs 0.718); chip passes due 2 Jan |
+| Tuned conversion rc3 `rc3_real_v3_r21_tuned` (same ONNX, level-2 HEF) | Pi Hailo | Candidate; emulation screen passed (mean AP50 0.5241 vs rc2 0.5092; hard-stop 0.758 vs 0.718); chip passes **pending** (2 Jan) |
 | Ground-type `ground_v1` (13 ground classes, 640 px → ONNX → HEF) | Pi Hailo | Trained (Thor, 100 rounds, 17.5 h, mIoU 0.72), compiled, scored on chip 1 Jan (no-go→drivable 5.77% vs 6.11% ONNX; 22.0 ms alone; beside rc2 in turn 12.6/12.6/s); **not in service** |
-| Alta candidate `lb_alta_md_v1` (uint8 416×416, person+child as one, pet) | Alta NPU | Candidate; export 98/100 at 0.40, 99/100 at 0.25; 93/99 ops on NPU; board test after 2 Jan 13:07 |
+| Alta candidate `lb_alta_md_v1` (uint8 416×416, person+child as one, pet) | Alta NPU | Candidate; export 98/100 at 0.40, 99/100 at 0.25; 93/99 ops on NPU; board test **pending** (after 2 Jan 13:07) |
 | Stock SSDLite MobileDet COCO | Alta NPU | Running |
 | Cut-line segmenter (LBCL v1) | Alta NPU | Trained, not installed |
 | Zoo YOLO26s COCO (`zoo-yolo26s-coco`) | — | The old "stock" baseline for the Pi |
@@ -478,7 +478,7 @@ length, magic+version, valid MAC (`compare_digest`), `boot_id != 0`, reserved bi
 - Loose things without a name (hoses): 0 of 23 by name at 0.25 on the old held-out set, 3 of 53 on the new public
   set; wire: 1 of 77 real cords, 73 of 150 drawn (training used related drawings).
 - **P4 has no verdict**: a hard-stop class needs 150 labelled boxes; E holds 4 of `wire` (a first wire test set now
-  exists: 231 boxes = 4 + 77 real + 150 drawn; chip gate on 2 Jan's third pass).
+  exists: 231 boxes = 4 + 77 real + 150 drawn; chip gate **pending** (2 Jan's third pass)).
 
 ### 8.4 Release rule (`experiments/release/RULE.md`, data outside the repo)
 
@@ -662,14 +662,15 @@ limit, CSP `default-src 'self'`, `sitefile.py` reading `/etc/lawnberry/site.env`
 
 ---
 
-## 13. Where things stand (state on 2 Jan 2027, `main` `d4593775`)
+## 13. Where things stand (state on 1 Jan 2027, `main` `d4593775`)
 
 - **Yard detector** rc2 installed on the Pi (1 Jan 00:17 CST) as an advisory stereo detector; advisory grade, P4 no
-  verdict; tuned conversion rc3 waits on 2 Jan chip passes 1–2; wire gate pass 3; a 53-photo public hose test and a
-  231-box wire test exist.
+  verdict. **Pending, not yet done (written before they run):** tuned conversion rc3's chip passes 1–2; the wire gate
+  pass 3; a 53-photo public hose test and a 231-box wire test exist; emulated HAR previews on the wire and hose sets
+  only (not chip numbers).
 - **Ground model** `ground_v1` trained and compiled; scores accepted on the chip; **not in service** (the camera
   service holds one model); no install/rollback runbook yet.
-- **Alta candidate** `lb_alta_md_v1` exported (uint8, 98/100 agreement at 0.40); board test after 2 Jan 13:07; install
+- **Alta candidate** `lb_alta_md_v1` exported (uint8, 98/100 agreement at 0.40); board test **pending** (after 2 Jan 13:07); install
   is a separate decision; stock SSDLite runs today.
 - **Trial** `real_v4b_paste_v1` on the V100 dropped at round 6 by its written rule; the full run `real_v3_full`
   stopped after round 40 by its stop rule (round 21 its best).
@@ -699,6 +700,6 @@ limit, CSP `default-src 'self'`, `sitefile.py` reading `/etc/lawnberry/site.env`
 
 ---
 
-*Written 2 January 2027 from the repository at `main` `d4593775` (code, docs, three parallel subsystem inspections and
+*Written 1 January 2027 from the repository at `main` `d4593775` (code, docs, three parallel subsystem inspections and
 direct reading of `backend/src/main.py`, `safety/`, `services/tractor_gates.py`, `core/persistence.py`, `config/`,
 `spec/hardware.yaml`). Update this file in the same change as any architecture change.*
