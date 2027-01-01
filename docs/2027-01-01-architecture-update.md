@@ -1,75 +1,126 @@
-# LawnBerry Pi v3 — Architecture Update (living review)
+# LawnBerry Pi v3 — Architecture Change Implementation Guide
 
-**Opened:** 2027-01-01  
-**Status:** Working decision record; not an implementation claim or deployment authorization.  
+**Created:** 2027-01-01  
+**Status:** Living coding-agent handoff; requirements review in progress.  
 **Baseline:** [MASTER_ARCHITECTURE.md](MASTER_ARCHITECTURE.md), dated 2027-01-01 (documented baseline `d4593775`).
 
-This document records owner-confirmed corrections and separately tracks recommendations and questions raised during the architecture review. Update it as decisions are made. The master architecture, code, configuration, and governing rules must subsequently be reconciled with approved requirements. The real mower remains disabled; no wiring, firmware, configuration, or live actuation was changed by this record.
+## 0. Instructions to the implementing coding agent
 
-## 1. Owner-confirmed changes
+This is the change specification to implement against LawnBerry Pi v3 after the owner completes and approves the architecture review. It is not merely meeting notes. The owner-confirmed requirements below are the intended target architecture; the master architecture describes what exists today. Do not mistake existing implementation limitations for intended requirements.
 
-### AU-001 — Mutually redundant actuator control (confirmed)
+1. Read this entire guide, `AGENTS.md`, `.specify/memory/constitution.md`, and the current master architecture before editing. Inspect actual code, configuration, existing hardware documents, and tests. Use the repository-required GitNexus impact and change analysis where applicable.
+2. Resolve conflicting historical owner rulings and governing documents through the explicit owner-confirmed decisions here, following repository amendment procedures; do not silently override unrelated safety rules.
+3. Implement confirmed requirements only. Recommendations and unresolved questions are not approval to implement them. If physical hardware details or recovery semantics are uncertain, expose the blocker and leave the affected capability disabled pending verification.
+4. Work test-first, use simulation and fault-injection tests, preserve the existing OEM protective interlocks and disabled-by-default tractor configuration, and do not actuate or deploy to the real mower from development work.
+5. Keep the master architecture, current-state and target-state descriptions, hardware registry/configuration, API/UI contracts, safety documentation, acceptance criteria, and agent journal consistent with completed work. Do not label untested physical behavior as implemented or verified.
 
-The Raspberry Pi 5 is the normal primary controller. The Libre Alta is a **redundant controller with its own actuation capability**, not an observe-only monitoring computer.
+## 1. Target controller architecture — confirmed requirements
 
-- Both controllers must be capable of controlling the steering actuators and the blade PTO ON/OFF function, with a defined, exclusive normal-control authority.
-- Both controllers continuously monitor one another over their direct Ethernet link.
-- If the Pi 5 fails, the Alta must independently stop mower movement and disengage the blade, without requiring any response or mediation from the failed Pi.
-- If the Alta fails, the Pi 5 must independently stop mower movement and disengage the blade, without requiring any response or mediation from the failed Alta.
-- Loss of either controller is a stop condition, not permission for the survivor to continue mowing alone.
-- Independent shutdown ability must be demonstrated at the physical outputs, not inferred from a heartbeat, a software acknowledgement, or a commanded PWM value.
+### CR-01 — Primary and redundant actuation control
 
-**Conflict with current architecture:** The master document currently calls the Alta observe-only, and `controller_agent/` has no actuation authority. The existing architecture documentation describes the Pi as the sole actuator owner and human rearming after peer faults. These statements describe the current implementation, rather than the owner's intended architecture. Retain the distinction until the implementation is validated.
+The Raspberry Pi 5 remains the primary controller during healthy operation. The Libre Alta is a **fully capable redundant actuator controller**, not observe-only.
 
-### AU-002 — Automatic peer-fault recovery (confirmed)
+- Both SBCs must have independent capability to control steering and blade PTO ON/OFF. The normal primary is the Pi 5. Actuator authority must be exclusive: no competing steering or blade-engagement commands.
+- Each controller must monitor the other's health over their direct Ethernet link.
+- Failure of the Pi 5 must cause the Alta to independently stop mower movement and disengage the blade, without depending on the failed Pi's backend, GPIO, acknowledgements, or command processing.
+- Failure of the Alta must cause the Pi 5 to independently stop mower movement and disengage the blade, without depending on the failed Alta.
+- Loss of either controller is a safe-stop condition; the requirement is redundant safe shutdown, not single-controller continuation of the mowing job.
+- Do not claim either controller has independently stopped the machine on the basis of a heartbeat, software acknowledgement, or a commanded pulse alone.
 
-The owner explicitly rejected mandatory manual reauthorization following a recovered controller fault. A peer-controller fault must first stop movement and disengage the blade as specified in AU-001. Once both controllers recover, the system shall support automatic restoration of peer-fault authorization, without an operator having to manually reauthorize solely because of that peer fault.
+### CR-02 — Automatic recovery from a recovered peer-controller fault
 
-**Safety design and open semantics:** Proposed recovery prerequisites are fresh authenticated health reports from both controllers, confirmed safe physical outputs, verified exclusive control ownership, and all applicable interlocks satisfied. Recovery must not silently override independent operator E-stop, active safety faults, or other unresolved inhibits. Whether a previously interrupted mission may automatically restart motion and re-engage the blades after recovery is a separate policy question not yet resolved in this conversation; no assumption or implementation of automatic hazardous motion is authorized by this record.
+The owner explicitly requires **no manual reauthorization solely because of a recovered controller fault**. After CR-01 stops motion and blades, the system must automatically restore the peer-fault authorization when both controllers have recovered and the recovery checks are satisfied.
 
-**Conflict with current architecture:** The master document, `AGENTS.md`, and current peer-link behavior require human rearming following controller loss/restart (existing R36). Update the applicable owner ruling and reconcile the peer-fault state machine with the separate persistent emergency-stop state before changing code.
+Do not implement a mandatory operator rearm button or manual confirmation for the peer-controller recovery itself. Propose and validate health freshness, synchronized fault status, confirmed safe outputs, exclusive normal control authority, and applicable safety interlocks as recovery prerequisites. Keep peer-controller recovery separate from unrelated emergency-stop and safety inhibits; do not silently clear them.
 
-### Controller state/authority summary
+The owner has not yet specified whether the interrupted mowing mission should automatically resume movement or re-engage the blade. Do not interpret automatic peer-fault reauthorization as permission for unexpected hazardous motion. Resolve the resume policy separately before implementing it.
 
-| Condition | Required response | Status |
-|---|---|---|
-| Pi 5 and Alta healthy | Pi 5 has normal primary control; Alta has the same independent steering and blade-PTO actuation capabilities needed for redundant control and monitors the Pi. | Owner-confirmed |
-| Pi 5 fails | Alta independently stops movement and disengages the PTO; the failed Pi is not needed to issue or complete the stop. | Owner-confirmed |
-| Alta fails | Pi 5 independently stops movement and disengages the PTO; the failed Alta is not needed to issue or complete the stop. | Owner-confirmed |
-| Both controllers healthy again after peer fault | Restore peer-fault authorization automatically once recovery is verified; no manual reauthorization solely for this fault. | Owner-confirmed; recovery verification design pending |
-| Controllers lose contact while both remain powered | Design for a safe stop without competing motor/actuator commands; validate this case explicitly. | Proposed implementation requirement |
-| Unrelated emergency-stop or other active safety inhibit | Keep this separate from automatic peer-fault recovery. | Proposed safety boundary |
-| Both controllers fail | No protection from the two software controllers can be assumed; evaluate independent protective measures. | Known gap |
+### Required behavior matrix
 
-The controller capability requirement concerns actuator access and safe shutdown, not an assumption that the Pi 5 and Alta have identical compute or sensor hardware. Whether independent throttle authority is also required and exactly how the existing servo multiplexers arbitrate the controllers remain discussion items.
-
-## 2. Architecture review recommendations — not yet owner-approved
-
-| ID | Area | Recommendation / issue to evaluate |
-|---|---|---|
-| AR-001 | Actuator ownership | Define deterministic arbitration, safe takeover, output feedback, and independent PTO shutdown paths. Verify that the existing servo multiplexer and relay design can meet the mutual-redundancy requirement, including link partition and unpowered controller cases. |
-| AR-002 | Physical safeguards | Review common-cause failure of the Pi and local outputs guard, independent safety shutdown hardware and physical emergency stop. Existing owner decisions against an added watchdog/physical E-stop remain unchanged unless explicitly revised. Preserve OEM interlocks. |
-| AR-003 | Recovery semantics | Separate peer-fault recovery from other safety latches and test recovery, stale messages, link partitions, reboot, and prevention of unintended motion. |
-| AR-004 | Perception | Keep Hailo and Alta inference local, Thor as tertiary compute. Evaluate outdoor-rated independent obstacle sensing, ground segmentation, blind areas and unknown-object detection; current detectors remain advisory. |
-| AR-005 | Navigation | Evaluate wheel speed, steering feedback, multi-sensor position/heading fusion, and measured stopping distance. |
-| AR-006 | Networking | Evaluate MM8108 upgrades at both ends of a link, channel separation, control/telemetry priority, site throughput testing, antenna authorization, and the existing stereo relay budget. |
-| AR-007 | Cybersecurity | Evaluate control network isolation and authentication; current owner rule disables operator authentication on the mower. |
-
-## 3. Implementation and acceptance work (future; no change made)
-
-- Reconcile the owner rulings, master architecture, constitution, hardware registry, tractor configuration, peer-link docs, and acceptance criteria before implementation.
-- Review the Pi actuator service, output guard, Alta controller agent, controller link, and fault state machines. Define one explicit authority model and two independent safe-stop paths, without competing actuator writers.
-- Define evidence and timing for loss-of-peer detection and verified physical safe state. Establish a safe response to link partition, stale/invalid messages, frozen outputs, power failure, stuck contacts, and simultaneous loss. Do not claim simultaneous-failure protection without hardware evidence.
-- Document what recovery authorizes, and when; demonstrate safe state, healthy ownership and interlock handling before enabling any motion or PTO. Keep the existing manual engine-start rule unless changed explicitly.
-- Perform simulation, fault-injection, qualified hardware bench validation, and measured stopping/actuator tests before enabling the physical mower. Do not bypass manufacturer interlocks.
-
-## 4. Decision log
-
-| Date | Decision |
+| Condition | Target behavior |
 |---|---|
-| 2027-01-01 | AU-001: Owner specifies true dual-controller actuator and shutdown redundancy. Pi 5 primary; Alta must independently stop the mower and disengage the blade on Pi failure; Pi must do the same on Alta failure. |
-| 2027-01-01 | AU-002: Owner corrects the recovery requirement — no manual reauthorization required solely for a recovered peer-controller fault. Automatic mission restart policy remains to be clarified. |
+| Both healthy | Pi 5 owns normal actuation authority; Alta monitors and is independently capable of actuator control. |
+| Pi fails | Alta independently requests/achieves safe motion stop and PTO disengagement; no continued mowing. |
+| Alta fails | Pi independently requests/achieves safe motion stop and PTO disengagement; no continued mowing. |
+| Both recover after peer fault | Automatically restore peer-fault authorization when validated; no manual reauthorization for that fault. |
+| Link partition or ambiguous authority | Implement a fail-closed policy that avoids competing writers; verify with fault injection before use. |
+| Other active stop/inhibit | Do not clear independent stop conditions as a side effect of peer recovery. |
+| Both fail | Do not claim the two software controllers provide protection against simultaneous/common-cause failure. |
 
-## 5. Next discussion
+**Existing-implementation conflict:** The master document, `AGENTS.md`, and `controller_agent/` currently describe Alta as observe-only and the peer-link path requires human rearming (R36). These are specific change targets, not additional constraints on the new target. Reconcile R36 and any associated constitutional language through the project's documented amendment process when implementing CR-01 and CR-02.
 
-Continue reviewing the architecture, beginning with actuator ownership and recovery semantics. Append each explicit owner decision here and distinguish it from proposals, unresolved questions, and current implemented behavior.
+## 2. Implementation work packages — confirmed scope
+
+### WP-01 — Audit the existing authority and safety paths
+
+Inspect the actual code and trace every path that commands steering, PTO and peer-fault behavior. Starting points:
+
+- `controller_agent/` and `controller_agent/agent.py` — Alta heartbeat, persisted peer fault and current observe-only authority.
+- `backend/src/services/controller_link_service.py` and its peer protocol module — heartbeat reception, peer health, fault handling and recovery.
+- `backend/src/services/tractor_service.py`, `tractor_gates.py`, `tractor_stop.py`, `tractor_supervision.py` — primary output ownership, interlocks, stop sequencing and verification.
+- `backend/src/drivers/actuators/`, `backend/src/cli/outputs_guard.py`, `backend/src/safety/` — actual output mechanisms, guard, E-stop and watchdog behavior.
+- `config/tractor.yaml`, `config/controllers.yaml`, `config/hardware.yaml`, `spec/hardware.yaml`, controller-link systemd units and existing dual-controller hardware documents — actual interfaces, hardware mapping and deployment assumptions.
+
+Produce a pre-change impact summary with named owners, inputs, outputs, failure modes, and unresolved hardware questions. Verify file names and symbols against the current checkout. Do not infer a physical circuit from an interface name.
+
+### WP-02 — Implement the exclusive authority model and independent stop capability
+
+- Define explicit healthy, peer-failed, stopped, recovering and ready states with unambiguous actuation authority; keep coherent status across both controllers.
+- Replace Alta's observe-only assumption with a standalone, independently testable actuator-control abstraction meeting CR-01. Retain the Alta programs' own Python compatibility and dependency boundaries.
+- Preserve a single normal-motion authority. Verify that each controller can bring its controlled outputs to the specified safe state even if the other process or computer is unavailable.
+- Reconcile the actual installed servo multiplexers, independent PTO paths, power behavior and output feedback with this design. Do not specify unverified pin mappings or energized hardware states; a qualified hardware review and bench verification are prerequisites for physical enablement.
+- Keep the Pi's primary local command chokepoint and existing safety gates; safe-direction shutdown must not depend on remote permission or an unavailable peer.
+- Establish measurable safe-state evidence and fault-response timing. Distinguish a requested stop, received command, and independently observed physical safe state. A failure to verify a stop must remain a fault, not a success.
+
+### WP-03 — Implement automatic controller-fault recovery
+
+- Update the peer state machine and recovery behavior on both controllers; remove the old requirement for operator rearm solely on peer recovery.
+- Require current authenticated peer health evidence, validated ownership, and resolved relevant fault conditions before restoring the peer authorization gate. Reject stale/replayed heartbeat data and ambiguous state.
+- Separate peer-fault recovery from explicit E-stop and other stop reasons, including persistence and restart behavior. Never globally clear a safety latch merely because the peer is back.
+- Report peer fault, recovery in progress, blocked recovery, and automatic authorization restoration accurately through relevant API, telemetry and UI. Starting points: `backend/src/api/routers/controllers.py`, controller telemetry, and frontend controller-related stores/views. Do not remove other safety controls or conflate readiness with a blade or motion command.
+- Leave automatic mission resumption and blade re-engagement unimplemented until its policy is separately resolved and validated.
+
+### WP-04 — Verification and deliverables
+
+Use repository-native tests in `tests/unit/`, `tests/integration/`, `tests/contract/`, appropriate Alta-side tests, and frontend tests. Add cases for unsafe failure paths, not just success.
+
+| Test | Minimum acceptable outcome |
+|---|---|
+| Healthy pair | Pi is the sole normal actuation authority; Alta monitors while retaining independent stop capability. |
+| Pi process unavailable / complete Pi health loss | Alta independently requests safe stop and PTO OFF without waiting for Pi. |
+| Alta unavailable | Pi independently requests safe stop and PTO OFF without waiting for Alta. |
+| Both alive but Ethernet link partitioned | Neither side continues autonomous mowing; no conflicting commands. |
+| Stale, replayed, invalid or missing heartbeat | No false healthy state or false recovery. |
+| Stop output write fails or physical safe state is unknown | Fault remains visible; no false safe confirmation or motion permission. |
+| Peer returns healthy | Peer-fault authorization restores automatically after checks; no manual reauthorization required. |
+| Operator E-stop or independent fault active during peer recovery | Independent inhibit is not cleared by peer recovery. |
+| Repeated peer flapping / reboot / out-of-order messages | No unauthorized motion, competing command ownership or premature permission. |
+| Both controllers fail / common power failure | Document uncovered risks; do not label software-only behavior as independently protected. |
+| Disabled platform / simulation | No commands go to the real mower; disabled-by-default behavior preserved. |
+
+Simulation and software tests do not prove physical stopping or blade disengagement. Qualified bench and hardware acceptance work must explicitly demonstrate actual lever/motion and PTO safe states, timing, failure responses, and safe power-loss behavior with validated protective mechanisms before enabling a physical mower. Use measured values rather than invented thresholds.
+
+**Delivery:** provide the code changes, tests and results, revised master architecture and related rules/contracts, updated hardware registry where applicable, operator-visible state explanation, documented blockers and residual risks, and a precise list of what remains physically unverified. Append the relevant change to `memory/agent_journal.md`. Follow the project's CI rules. Do not deploy to live boards.
+
+## 3. Remaining architectural review — proposals, not implementation instructions
+
+These items will be converted to requirements and work packages only after the owner's decisions.
+
+| ID | Area | Proposal / unresolved design |
+|---|---|---|
+| AR-01 | Redundant actuation | Confirm independent throttle authority, servo multiplexer arbitration, independent PTO control and physical feedback with the owner and hardware review. |
+| AR-02 | Physical safeguards | Revisit common-cause failure, independent hardware watchdog and physical emergency stop; existing owner decisions remain unchanged until explicitly revised. Preserve OEM interlocks. |
+| AR-03 | Recovery | Clarify whether a mission can resume automatically, when a new motion/PTO command is permissible, and which faults require separate handling. |
+| AR-04 | Perception | Evaluate independent outdoor obstacle sensing, ground/cut-line models, blind zones and local multisensor protection; keep current detectors advisory until validated. |
+| AR-05 | Navigation | Evaluate wheel-speed and steering feedback, heading and sensor fusion, measured stopping distance and geofence margins. |
+| AR-06 | Communications | Evaluate MM8108 upgrades at both radio endpoints, separate channels, traffic priority, actual link capacity and stereo relay budget. |
+| AR-07 | Cybersecurity | Evaluate network isolation and authentication; existing owner authentication rule remains unchanged pending decision. |
+
+## 4. Confirmed requirements log
+
+| Date | Requirement |
+|---|---|
+| 2027-01-01 | CR-01: Pi 5 primary; Pi and Alta both capable of steering and blade PTO control. Either must independently stop movement and disengage blades when the other fails. |
+| 2027-01-01 | CR-02: No manual reauthorization required solely for a recovered peer-controller fault. Automatic restart of motion/blades is a separate unresolved question. |
+
+Continue adding owner-confirmed changes as numbered requirements, implementation work packages, and measurable acceptance criteria. Do not convert speculative recommendations into implementation requirements. Keep the original master architecture unchanged until the review is complete and the authorized changes are implemented and verified.
