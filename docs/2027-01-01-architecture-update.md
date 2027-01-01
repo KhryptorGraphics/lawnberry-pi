@@ -173,7 +173,6 @@ These items will be converted to requirements and work packages only after the o
 | 2027-01-01 | CR-01: Pi 5 primary; Pi and Alta both capable of steering, throttle, and blade PTO control. Either must independently stop movement, idle throttle, and disengage blades when the other fails. |
 | 2027-01-01 | CR-02: No manual reauthorization required solely for a recovered peer-controller fault. Automatic restart of motion/blades is a separate unresolved question. |
 | 2027-01-01 | CR-03: The owner confirms both onboard computers must run the full operational software stack correctly, with independent control and safety execution. The Pi 5 remains the primary physical actuator authority during healthy operation. |
-
 | 2027-01-01 | CR-04: Owner confirms extending redundancy to physical sensors, including independent local IMUs on both onboard computers, independent processing of sensor data, and design review of the remaining redundant sensor hardware/acquisition paths. |
 
 Continue adding owner-confirmed changes as numbered requirements, implementation work packages, and measurable acceptance criteria. Do not convert speculative recommendations into implementation requirements. Keep the original master architecture unchanged until the review is complete and the authorized changes are implemented and verified.
