@@ -104,7 +104,7 @@ model sees positions from a different distribution than it trained on.
 ## Obstacle-detector frames from the yard
 
 The obstacle detector is trained on the Thor from real photos only; the 61-class yard
-detector in training now runs nowhere yet. Pictures from the mower's own cameras are
+detector (`docs/models/yard-detector.md`) runs on the Pi's Hailo-8L as an advisory detector since 1 January 2027. Pictures from the mower's own cameras are
 collected with `scripts/capture_yard_frames.py` while the mower is driven around the yard:
 
 ```bash

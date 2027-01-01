@@ -186,7 +186,8 @@ Against the stopping distances in `config/limits.yaml` (all UNVALIDATED), past t
 
 ```bash
 # GPU machine, Thor or V100 server (calibration first; --tag or --model: a yard model's ONNX
-# export, thor/stereo_sense/README.md. The yard model is still in training; without one the depth
+# export, thor/stereo_sense/README.md. The yard model (`docs/models/yard-detector.md`) runs on the
+# Pi's Hailo-8L as an advisory detector; without its ONNX the depth
 # layer runs and the boxes stay off). It finds its track and runs the detector once.
 ./scripts/install_thor_stereo.sh --calibration config/stereo_calibration.yaml --tag <run tag>
 

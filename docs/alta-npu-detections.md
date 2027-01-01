@@ -8,7 +8,7 @@ per inference as measured on the Alta on 2026-12-07. A `class_id` is an index in
 list of names; the datagram says which list that is, and only from that list does the Pi name
 the box ([Names](#names)).
 
-**The yard detector is not on the Alta yet**: it is in training (2026-12-24). The program can run it:
+**The yard detector is not on the Alta yet**: a small candidate (`lb_alta_md_v1`, `docs/models/alta-candidate.md`) passed its export check and waits for its board test after the Alta's quiet week (2 January 2027, 13:07 CST); the stock SSDLite MobileDet runs there until then. The program can run it:
 `alta_npu/detector.py` recognises it by its six `one2one` head tensors and decodes them with
 `yard_perception/yolo26.py`. In the training environment of a GPU machine (`docs/gpu-machines.md`),
 `python -m workshop.export_detector tflite --tag <run tag>` writes `best_640.tflite` and
