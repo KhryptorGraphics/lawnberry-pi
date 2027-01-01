@@ -2697,6 +2697,37 @@ leave the mower's units alone. Nothing was changed on the Pi. `plan/2026-12-04-c
 
 **The rule of #93** lets go by itself: the camera service that began with the rule's message when the power came back on
 28 December was live two hours later, with no restart between.
+
+## 2027-01-01 - The yard detector on the Pi; its tuned file; the ground model on the chip; the Alta's first candidate
+
+**Installed as the advisory stereo detector.** `real_v3_full_r21_final` (rc2; yard detector, 61 classes, YOLO26m,
+round 21) replaced the zoo YOLO26s on the Pi 5's Hailo-8L at 00:17 CST on the owner's word of 29 December. Its
+model card: `docs/models/yard-detector.md`. Advisory grade; the gate pass (P4) gave no verdict because `wire` has
+4 of the 150 labelled boxes it needs, so person, child and pet stay marked below gate and `wire` not measurable.
+Its full training stopped by its rule at round 40 (rounds 26, 31, 36 no better than 21; `last.pt` and `best.pt`
+scored worse too), so round 21 stays the run's choice. The tuned conversion (level 2, fine-tuning on the V100's
+card, comparison layers named by hand after the default picked a split layer) passed its emulation screen on
+1 January; two chip passes on 2 January decide whether it replaces rc2 under a rule the owner approved before
+any chip number existed. Details: `docs/autonomy-toolchain-matrix.md`, "The yard detector installed..."; data
+folder `experiments/release/`.
+
+**The ground-type model on the chip** (1 January): scores accepted against the ONNX and 22.0 ms a picture alone;
+beside the detector in service 12.6 / 12.6 a second on one VDevice. Not in service: the camera service holds one
+model today, so running it is a backend change with its own review. Card: `docs/models/ground-type.md`.
+
+**The Alta's first candidate** (`lb_alta_md_v1`, `docs/models/alta-candidate.md`): trained on the V100 (5 QAT
+epochs after 60), exported uint8 416 px, the `--correct 0` file passes the export check (98 and 99 of 100 photos
+against 95), 93 of 99 operations on the NPU. At a floor of 0.25 it finds 32.6 of 100 small people and pets with a
+false stop on 17 of 690 lawn photos against the stock SSDLite's 47.8 with 352. Not installed: its board test
+waits for the Alta's quiet week (2 January 13:07 CST); the install has a rehearsed script and rollback.
+
+**A wire test set** (`research/wire_test/`): 231 wire boxes (4 in E, 77 real cords from Visual Genome, 150 drawn
+on held-out lawns). The original model finds 73 of the 150 drawn and 1 of the 77 real on the processors; the chip
+gate runs on 2 January.
+
+`AGENTS.md` and the documents above now name the installed model. Built on the records of #94, merged to `main`
+as `b99eb912` on 1 January 2027.
+
 ## 2026-12-27 - The trainer scores the head the chip gets, and can leave a doubtful spot alone
 
 The yard detector of December (`real_v2`, 150 rounds, five days) ended at 0.32 mAP50-95 on its validation photos. A look at where
