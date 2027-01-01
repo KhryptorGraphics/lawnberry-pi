@@ -2725,5 +2725,5 @@ waits for the Alta's quiet week (2 January 13:07 CST); the install has a rehears
 on held-out lawns). The original model finds 73 of the 150 drawn and 1 of the 77 real on the processors; the chip
 gate runs on 2 January.
 
-`AGENTS.md` and the documents above now name the installed model. This branch is built on the records branch of
-#94 (`docs/after-rc5`); #94 and #95 are still open and unmerged, and wait for the owner's word.
+`AGENTS.md` and the documents above now name the installed model. Built on the records of #94, merged to `main`
+as `b99eb912` on 1 January 2027.

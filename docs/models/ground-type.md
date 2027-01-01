@@ -26,8 +26,9 @@ called drivable: soil (23 %), drop-off (21 %), hole (16 %; learned and tested mo
 
 - **Scores accepted** (502-picture sample; ONNX against the chip, same pixels): no-go ground called drivable
   5.77 % against 6.11 % (-0.34 points); hazards called drivable 3.33 % against 3.30 %; drivable called no-go
-  5.26 % against 5.62 %; mean IoU 0.734 against 0.735. The emulation predicted it: 5.72 % against 5.56 % on all
-  5,519.
+  5.26 % against 5.62 %; mean IoU 0.734 against 0.735. The emulation had given no such gain (6.10 % against
+  6.11 % on the same sample; 5.72 % against 5.56 % on all 5,519): the chip's 0.34 points lower is measured, not
+  predicted.
 - **Speed alone: 22.0 ms a picture** (median; 45.6 a second).
 - **Beside the detector in service** (rc2, one look) on one scheduled VDevice: alone 19.3 pictures a second; one
   thread, the two in turn **12.6 / 12.6**; ground twice a second 18.2 detector / 2.0 ground; ground once a second
