@@ -73,7 +73,7 @@ The owner confirmed that Thor has full supervisory control over the mower within
 - Define authenticated, freshness-checked command and stop delivery on both paths, command identity/deduplication, priority of safe-direction commands, acknowledgement versus verified physical outcome, and reporting of unavailable routes. A receipt or network acknowledgement is not proof that the mower or blade has stopped.
 - Keep basic independent onboard safe-stop capability functional if Thor or the external radio link is unavailable. The owner subsequently confirmed the mandatory loss-of-Thor stop policy (CR-06). Do not continue mowing while supervision is lost. Conditional resumption after verified restoration is governed by CR-08.
 
-**Existing-implementation conflict:** The master architecture treats Thor primarily as off-mower perception/training compute, with an optional planner/link service and advisory stereo results rather than a full operational command authority with two independently reachable onboard command paths. Update the architecture, interfaces, tests, and deployment plan accordingly. The Hailo and Alta model promotion criteria remain separate; current advisory detectors must not be represented as validated protection merely because Thor has supervisory command authority.
+**Existing-implementation conflict:** The master architecture treats Thor primarily as off-mower perception/training compute, with an optional planner/link service and advisory stereo results rather than a full operational command authority with two independently reachable onboard command paths. Update the architecture, interfaces, tests, and deployment plan accordingly. The owner subsequently confirmed independent protective-stop authority for all three AI tiers (CR-09), contingent on validation. Current advisory detectors must not be represented as validated protection merely because Thor has supervisory command authority.
 
 ### CR-06 — Mandatory stop on loss of Thor communication
 
@@ -110,12 +110,27 @@ The owner confirmed that when all required onboard controllers, both required Ha
 
 This is an owner-confirmed target behavior, not a present safety claim or permission to enable the mower. Any unresolved automatic restart safety evidence must be called out as a blocker.
 
+### CR-09 — Independent protective-stop authority for all three AI tiers
+
+The owner confirmed that **any one of the three validated AI perception systems** (Pi 5 Hailo-8L, Libre Alta NPU, or NVIDIA Thor) must independently be able to trigger a protective stop when it detects a hazard requiring a stop. No two-of-three vote, three-way consensus, remote approval, or agreement from a second detector is required.
+
+- Route qualifying Hailo and Alta hazard/stop requests directly through their respective onboard safety/control stacks; retain Thor's dual-route protective-stop capability under CR-05. An independently valid stop request must take priority over normal commanded motion and blade engagement, including when Thor is otherwise commanding continuation.
+- Treat each validated stop source as a safety veto: another detector reporting clear, silent or different classifications cannot cancel or outvote an active hazard stop. Respect independent local safety interlocks, explicit emergency-stop and stop-latch policy. Do not confuse independent stop authority with permission for any AI model to independently authorize motion or PTO re-engagement.
+- Use the existing verified local safe-stop mechanisms to stop mower movement and disengage the blade when a hazard requires a protective stop. Preserve the ability to stop on each onboard controller without depending on an off-mower processor or the other controller's approval. Handle duplicate or concurrent stop requests without competing actuator writes.
+- Incorporate model/source identity, observation freshness, camera/sensor health, hazard status, stop reason, and requested versus confirmed safe output status in telemetry and diagnostics. Do not treat silence, invalid inference, stale/obscured input, or absent results as evidence of a clear environment.
+- Current installed Hailo/Alta detector models are advisory only and the documented stop-grade gate is not satisfied. Do not promote them to physical safety-critical detection without completing the established validation/release criteria and qualifying the full protective system, including independent sensors, measured stopping behavior, environmental/coverage limitations and fault responses. Implement the command routing and independent veto contract under simulation/qualified acceptance first; unvalidated detection remains advisory and the real mower stays disabled.
+- Exact response to loss or malfunction of one AI inference tier and hazard-clear/recovery semantics are separate decisions. Do not infer an owner-approved degraded-operation or hazard-clearing policy from the independent stop authority target.
+
+**Existing-implementation conflict:** The current architecture describes Hailo and Alta as advisory-only and Thor stereo vision as a non-authoritative vision source in the obstacle protection path. This is the desired validated target, not a claim that the currently installed models or obstacle-sensing stack meet it. Preserve other authoritative protective sensors and safety gates; never weaken the current safety path to add AI authority.
+
 ### Required behavior matrix
 
 | Condition | Target behavior |
 |---|---|
 | Both healthy | Both run their complete operational stacks concurrently; Pi 5 exclusively owns normal actuation; Alta independently evaluates control and safety. Thor may control the mower through the validated onboard command interface, primarily the Pi. |
 | Thor detects a condition requiring stop | Thor can request protective stop through Pi 5, Alta, or both; onboard safe-stop paths stop motion and disengage PTO. Receiving a duplicate stop must not cause conflicting output commands. |
+| Any single validated Hailo, Alta or Thor AI tier detects a qualifying hazard | That tier can independently trigger the protective stop; no requirement for agreement by another AI. |
+| Validated stop source reports a hazard while another detector reports clear | Stop veto takes precedence; do not vote away the stop. |
 | Thor command conflicts with local safety inhibit | Local safety wins; no unauthorized motion/PTO and no bypass of an independent stop. |
 | Thor supervision lost, including external link loss that makes Thor unreachable | Onboard controllers initiate local motion stop and PTO disengagement without a remote command; no continued mowing. |
 | One required HaLow base station/path unavailable but another still provides verified Thor supervision | Initiate local motion stop and PTO disengagement; inhibit continued mowing. Preserve remaining path for stop/status/diagnostics only as applicable. |
@@ -210,6 +225,15 @@ Produce a pre-change impact summary with named owners, inputs, outputs, failure 
 - Implement a fail-closed blocked-resume state with observable reasons, including insufficient protective coverage, changed surroundings, invalid mission/pose, active other stops and unresolved operator attestation/safety requirements. Do not weaken existing physical safety mechanisms to achieve automatic restart. Leave real-machine automatic resumption disabled until qualified hardware and safeguarding validation is complete.
 - Add recovery/resume state tests across Thor, both controllers and both physical radio paths. Exercise positive conditional resumption in simulation, transitional fault/recovery cases, renewed obstruction, explicit E-stop or mission cancellation, stale commands, invalid mission and incomplete physical safety evidence. Record blocking conditions and required hardware acceptance evidence.
 
+### WP-03B — Implement independent AI hazard-stop requests and validation gates (CR-09)
+
+- Audit current detection flow from `backend/src/services/camera_stream_service.py`, Hailo driver/decoder and detection service, `alta_npu/` and peer detector service, `thor/stereo_sense/`, Thor ingestion/vision obstacle guard, `backend/src/safety/obstacle_stop.py`, safety triggers and tractor stop/gate services. Verify actual names and paths against the checkout. Identify existing advisory contracts, authoritative obstacle sensors, source health/freshness rules, and safety-related release criteria.
+- Define an independent validated hazard-stop request interface for each of the three AI tiers, with source and model identity, hazard classification/condition, freshness and reason, supported by shared contract tests. Route local Hailo/Alta stop requests through their own safety stacks and remote Thor requests through its validated Pi and/or Alta control path.
+- Integrate qualifying requests into the local protective stop pipeline with veto precedence over normal commands, not majority voting or averaging away a hazard. Keep physical command ownership coherent and ensure duplicate/concurrent requests are handled safely. Do not provide an AI route for clearing an independent stop or bypassing the safety gates.
+- Preserve advisory versus validated/eligible source distinction, and the existing non-AI protective safeguards. The coding agent must not change model confidence thresholds, force a release pass, infer clearance from no detections, or claim the installed model is stop-grade without evidence. Keep any hardware/real-operation safety authority disabled until qualifying validation, including the existing `experiments/release/RULE.md` where applicable, and an independent protective-system hardware acceptance review.
+- Report detector availability, model/source qualification, hazard stop request, active stop reason and actual safe-state evidence separately. Flag incomplete detector-health failure and hazard-clear policies for owner decision rather than allowing unapproved degraded operation.
+- Exercise independent stop injection for each source in isolation with the others healthy/clear, concurrent/duplicate stop requests, stale/invalid advisory messages, network loss, and a Thor continuation command during a local stop. Demonstrate local safety vetoes and no unauthorized restart. Software simulations do not establish physical protection; record remaining model, hardware and safeguarding validation blockers.
+
 ### WP-04 — Verification and deliverables
 
 Use repository-native tests in `tests/unit/`, `tests/integration/`, `tests/contract/`, appropriate Alta-side tests, and frontend tests. Add cases for unsafe failure paths, not just success.
@@ -226,6 +250,11 @@ Use repository-native tests in `tests/unit/`, `tests/integration/`, `tests/contr
 | Stale mission/authorization state or disagreement | No competing physical actuation; recovery does not restore authority until validated. |
 | Thor normal command through primary / alternate ingress | Only the authorized onboard controller executes physical motion; the redundant ingress does not permit competing writes or bypass local gates. |
 | Thor stop through Pi only, Alta only, and both | Each supported path independently requests stop and PTO OFF; duplicate requests are safe and actual stop outcome is not inferred from network ACK. |
+| Validated Hailo alone detects qualifying hazard | Independent local stop and PTO OFF request; no vote or Thor confirmation needed. |
+| Validated Alta NPU alone detects qualifying hazard | Independent local stop and PTO OFF request; no vote or Pi/Thor permission needed. |
+| Validated Thor alone detects qualifying hazard | Can request stop via Pi, Alta, or both; local safety execution remains independent. |
+| One detector hazards, another reports clear / Thor requests continuation | Valid hazard veto prevails; no model votes or clears the unrelated stop. |
+| Detector unvalidated, input stale/unknown, or obscured sensor | No false claim of stop-grade protection or verified clearance; unapproved tier-loss and hazard-clear policies are not silently assumed. |
 | Thor delayed, duplicated, stale or invalid command | No unauthorized actuation or clearing of safety inhibits; ordinary command replay cannot undo an active stop. |
 | Orange Pi HaLow AP/path unavailable, Pi Zero route healthy | Mower requests local motion stop and PTO OFF; alternate Thor reachability does not authorize continued mowing. |
 | Pi Zero HaLow AP/path unavailable, Orange Pi route healthy | Same safe-stop response; report failed AP/path separately from the still-healthy Thor route. |
@@ -259,7 +288,7 @@ These items will be converted to requirements and work packages only after the o
 | AR-08 | Redundant stack dependencies | Full software-stack and physical sensor redundancy are confirmed (including independent local IMUs); finalize exact sensor inventory, duplicate devices, accelerator-specific capabilities, resource ownership, and remaining hardware single points of failure. |
 | AR-09 | Thor link-loss policy | Loss of Thor supervision (CR-06) and either required AP/link (CR-07) require stop and PTO OFF even if an alternate route survives. Conditional automatic mission resumption is confirmed by CR-08; validate link-health and stop timing and recovery/safeguarding evidence. |
 | AR-03 | Recovery | CR-08 confirms automatic mission resumption by Thor after controller/communication restoration and passed safety checks. Resolve implementation verification, existing attestation/authorization conflicts, and independent non-communication stop handling; do not bypass safeguards. |
-| AR-04 | Perception | Thor supervisory control and stop-request authority are confirmed; evaluate independent outdoor obstacle sensing, ground/cut-line models, blind zones and local multisensor protection. Keep current onboard detectors advisory until validated. |
+| AR-04 | Perception | Thor supervisory control and independent AI veto authority across all three tiers are confirmed (CR-05, CR-09). Evaluate independent outdoor obstacle sensing, ground/cut-line models, blind zones and local multisensor protection. Keep current detectors advisory until validated; clarify detector-health failure and hazard-clear policies. |
 | AR-05 | Navigation | Evaluate wheel-speed and steering feedback, heading and sensor fusion, measured stopping distance and geofence margins. |
 | AR-06 | Communications | Evaluate MM8108 upgrades at both radio endpoints, separate channels, traffic priority, actual link capacity and stereo relay budget. |
 | AR-07 | Cybersecurity | Evaluate network isolation and authentication; existing owner authentication rule remains unchanged pending decision. |
@@ -276,5 +305,6 @@ These items will be converted to requirements and work packages only after the o
 | 2027-01-01 | CR-06: Owner requires motion stop and blade disengagement on loss of communication with Thor even when Pi and Alta remain healthy. See CR-07 and CR-08 for single-path loss and recovery. |
 | 2027-01-01 | CR-07: Owner confirms loss of either required HaLow base station/link must stop motion and disengage blades, even if the other link still provides communication with Thor. |
 | 2027-01-01 | CR-08: Owner confirms Thor should automatically resume an interrupted mowing mission after all required controllers and connections recover and safety checks pass, without operator intervention solely for that recovered controller/communication fault. |
+| 2027-01-01 | CR-09: Owner confirms Hailo-8L, Alta NPU and Thor should each independently trigger a protective stop on a qualifying hazard, without consensus or approval from the other AI tiers, following validation. |
 
 Continue adding owner-confirmed changes as numbered requirements, implementation work packages, and measurable acceptance criteria. Do not convert speculative recommendations into implementation requirements. Keep the original master architecture unchanged until the review is complete and the authorized changes are implemented and verified.
