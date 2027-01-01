@@ -2639,3 +2639,61 @@ The rounds with the cart (`scripts/approach_passes.py`) had the check since 23 D
 
 **Nothing of this has driven anything:** there is no driving model yet. A mission the Pi drives by itself still never asks a
 camera; that is the open question 20 in `docs/tractor-platform.md`.
+## 2026-12-27 - v3.1.0-rc5 is on the Pi; a test of the outputs guard that failed by chance
+
+**Installed.** #92 and #93 are merged, `v3.1.0-rc5` = `366274c6` is on the Pi 5 since 23:43 UTC, without an undo
+(`plan/2026-12-04-completion/RESULTS.md`). Nothing was built; three services were restarted. The script that installs now refuses
+while a model is scored on the Hailo chip, and waits when that begins meanwhile.
+
+**The test.** `test_a_held_event_loop_below_the_limit_does_not_end_the_backend` failed once on GitHub for #93 with the left lever at
+neutral and the right lever and the throttle driven; the same commit passed in the twin run, and the job passed when started again.
+It is not #93. The test holds the event loop for 2.5 s with nothing driven. When the loop turns again the software watchdog
+(window 600 ms) latches an E-stop, and while that stop runs the servo writer puts neutral in the place of every pulse it is given.
+The rig's `/rig/drive` writes the three servos directly, to leave the outputs as a dead process would, and its request comes a
+millisecond or two after the hold: when its first write overtook the stop, the left lever got the stop's neutral and the other two,
+written after the stop had ended, were driven. On the Thor the stop takes about 2 ms; on a slow runner it takes longer. Seen in the
+unit's log: `WATCHDOG TIMEOUT (actuation silent 2527 ms ...)`, `EMERGENCY STOP latched (reason=watchdog_timeout)`, 19 ms later
+`Tractor EMERGENCY STOP: blade off, levers neutral, throttle idle`.
+
+The product does what it should: a command through `set_levers` is refused while a stop is pending, and a queued pulse is
+replaced by neutral. Only the rig steps round that. `/rig/drive` now lets a stop that is due begin and end before it writes
+(`tractor.stop_pending`). No code outside `tests/` changes.
+
+## 2026-12-28 - The finished yard detector on the Pi's chip; a dark room; two hours without the Pi
+
+**The detector.** `real_v2` ended its 150 rounds on 27 December. The chain that follows it took round 115, the better of the two
+rounds kept, judged by the head the chip gets, converted it on the workshop's processor at the first try (4 h 23 min) and scored
+it on the Pi's Hailo-8L while the live detector was off for 3 minutes. On 1,164 held-out photos the chip finds 0.632 of the boxes
+at 0.25 against the float model's 0.643, at the same precision; with `logit_offset` 0.26 no class loses more than 0.10 recall.
+The trial model of round 6 had needed 1.07 and lost a third of what its float model found: a trained model converts far better.
+The compiler's emulation had said 0.635 and 0.27. `docs/autonomy-toolchain-matrix.md`, "The final model on the chip".
+**Nothing is installed**: the Pi runs the zoo model, and no yard model goes live before the approach tests (R34).
+
+**A dark room.** The rule of #93 had not met a dark picture on the Pi. It did at 04:24:50 UTC, when the light went off where the
+camera stands: the left eye's mean grey fell from 22.7 to 2.5 between two readings, the detector went from live to stale with the
+rule's message, and stayed so without a flicker. The way back with the light has not been seen yet.
+
+**The Pi 5 was off for two hours** (00:11 to 02:09 UTC). Its log ends with the second of two "Undervoltage detected!" lines
+65 seconds apart, the only ones since 20 December, and shows no shutdown. `v3.1.0-rc5` has no part in it; its supply does. It came
+back as it was after the install. `plan/2026-12-04-completion/RESULTS.md`, the section of 2026-12-28.
+
+## 2026-12-29 - The ground model is trained; the restored tools pass on the card; the Pi lost power again and restarts its own services
+
+**The ground-type model.** `ground_v1` ended its first training on 28 December (100 rounds, 17.5 hours on the Thor). On 5,519
+held-out pictures of 9 public sources it calls 5.6 % of the ground a mower must not drive on drivable (3.0 % counting only what
+does damage) and 5.4 % of the drivable ground not drivable. Soil, drop-offs, holes and beds are its weak classes. No picture is
+from the mower's camera, and the same pictures chose the checkpoint. It is exported to ONNX, not compiled for the Hailo, and
+nothing steers or stops by it. `docs/ai-architecture.md`, "Ground-type model".
+
+**GR00T, Cosmos and 3DGRUT** ran on the Thor's card for the first time since they came back from the backup, and all three
+pass with their recorded results. A first GR00T run beside heavy processor jobs had the right answers at up to 2.5 times the
+recorded time: a timing on the Thor needs free processors, not only a free card. `docs/autonomy-toolchain-matrix.md`,
+"Moved on the Thor".
+
+**The Pi 5** was without power from 28 December 14:25 UTC to 29 December 18:18 UTC, this time without an undervoltage line
+before its log ends. And its daily package update restarted the camera service and the backend twice in two days, by all signs
+through `needrestart`: after a library is replaced, the services that have it loaded are started again, and nothing tells it to
+leave the mower's units alone. Nothing was changed on the Pi. `plan/2026-12-04-completion/RESULTS.md`, last section.
+
+**The rule of #93** lets go by itself: the camera service that began with the rule's message when the power came back on
+28 December was live two hours later, with no restart between.

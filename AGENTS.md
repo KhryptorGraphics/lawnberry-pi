@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Verified against `main` at `cca58921` plus the corrections of 2026-12-24. Where a statement here and the code disagree, the code is right: fix this file in the same change.
+Verified against `main` at `cca58921` plus the corrections of 2026-12-24 and 2026-12-28. Where a statement here and the code disagree, the code is right: fix this file in the same change.
 
 ## Project Overview
 
@@ -16,7 +16,7 @@ Things that are true now and easy to get wrong:
 - Software cannot crank the engine (owner ruling R4): there is no starter relay, route or UI. The engine-running mark comes from the INA3221 charging voltage, whose thresholds in `config/limits.yaml` are `null` until measured.
 - The IMU is not on the Pi. The Sense HAT is on the Alta; the Pi's IMU driver reads its sealed stream (`imu.transport: remote-udp` in `config/hardware.yaml`). With the platform enabled, losing it revokes authorisation and stops the mower without an E-stop latch.
 - With the platform enabled, losing the Alta stops the mower, and a person re-arms it (owner ruling R36, `interlocks.stop_on_peer_loss`). The Alta itself has no outputs. Its detector stream is advisory and never a stop source; the tilt cutoff acts on its IMU stream.
-- Model training happens off the Pi (`workshop/`), on the property's GPU machine: an NVIDIA Thor or a server with a Tesla V100 (`gpu_host/`, `docs/gpu-machines.md`). `thor/` holds the services meant to run on that machine, whichever it is; the Pi runs inference only. Running today: the zoo YOLO26s (COCO) on the Pi's Hailo and SSDLite MobileDet (COCO) on the Alta's NPU. The 61-class yard detector is still in training and runs nowhere, and there is no VLA model. The old push-mower stack (RoboHAT motor controller, IBT-4 blade driver, ultrasonic sensors) is deleted from `backend/`; `robohat-rp2040-code/` is leftover firmware that nothing in `backend/` imports.
+- Model training happens off the Pi (`workshop/`), on the property's GPU machine: an NVIDIA Thor or a server with a Tesla V100 (`gpu_host/`, `docs/gpu-machines.md`). `thor/` holds the services meant to run on that machine, whichever it is; the Pi runs inference only. Running today: the zoo YOLO26s (COCO) on the Pi's Hailo and SSDLite MobileDet (COCO) on the Alta's NPU. The 61-class yard detector is trained and converted for the Hailo-8L (scored on the Pi's chip on 2026-12-28, `docs/autonomy-toolchain-matrix.md`) but installed nowhere: it waits for the approach tests. There is no VLA model. The old push-mower stack (RoboHAT motor controller, IBT-4 blade driver, ultrasonic sensors) is deleted from `backend/`; `robohat-rp2040-code/` is leftover firmware that nothing in `backend/` imports.
 - Some titles still say "v2" (`pyproject.toml`, the FastAPI title, `frontend/package.json`). It is the same codebase.
 - The governing rules are `.specify/memory/constitution.md` (version 8.1.0). Read the Open gaps list in its Principle VI before touching anything in `backend/src/safety/` or the tractor service.
 

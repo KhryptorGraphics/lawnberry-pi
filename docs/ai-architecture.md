@@ -6,13 +6,13 @@
 
 The mower's AI today is two advisory object detectors. The code can also drive from a Vision-Language-Action (VLA) model on the Hailo-8L, but no VLA model has been trained, so AI mode cannot start on the mower.
 
-| Model | State on 2026-12-24 |
+| Model | State on 2026-12-29 |
 |-------|---------------------|
 | YOLO26s (COCO) on the Pi's Hailo-8L | running |
 | SSDLite MobileDet (COCO) on the Alta's NPU | running |
-| Yard detector, 61 classes (`alta-npu-detections.md`) | in training on the Thor; runs nowhere |
+| Yard detector, 61 classes (`alta-npu-detections.md`) | trained; converted for the Hailo-8L and scored on the Pi's chip (`autonomy-toolchain-matrix.md`, "The final model on the chip"); runs nowhere |
 | Cut-line segmenter (`alta-cutline.md`) | trained on public data; not installed |
-| Ground-type model (below) | training waits for the yard detector |
+| Ground-type model (below) | trained and scored on held-out pictures; not compiled for the Hailo; runs nowhere |
 | VLA (below) | not trained; code only |
 
 ## Architecture Diagram
@@ -229,11 +229,24 @@ never silent.
 
 ### Ground-type model (GPU machine, not on the mower)
 
-`ground_v1` labels each pixel with one of 13 ground classes (`yard_perception/ground.py`). It is
-not trained yet: `thor-ground-v1.service` on the Thor waits for the yard detector to free the GPU.
-When its training ends, `thor-ground-v1-after.service` copies the best checkpoint, exports it to
-ONNX (scores per 8 x 8 cell of a 640 x 640 letterboxed picture), checks the export and scores it on
-held-out pictures; the report will be `~/lawnberry-data/experiments/ground_v1/result/REPORT.md`.
+`ground_v1` labels each pixel with one of 13 ground classes (`yard_perception/ground.py`). Its
+first training ended on 2026-12-28 at 19:28 UTC, after 100 rounds and 17.5 hours on the Thor
+(`thor-ground-v1.service`; the trainer's best mean IoU 0.72, at round 98, on pictures shrunk to
+640 px). `thor-ground-v1-after.service` then copied the best checkpoint, exported it to ONNX
+(scores per 8 x 8 cell of a 640 x 640 letterboxed picture), checked the export (18 held-out
+pictures: the same class as the checkpoint on every pixel) and scored it on 5,519 held-out
+pictures of 9 public sources, each at its own size. The report is
+`~/lawnberry-data/experiments/ground_v1/result/REPORT.md`:
+
+- Of the ground a mower must not drive on, 5.6 % was called drivable (lawn, path or driveway).
+  Counting only what does damage (bed, water, drop-off, hole, hard obstacle, other): 3.0 %.
+- Of the drivable ground, 5.4 % was called not drivable.
+- Mean IoU of the 13 classes: 0.74. Worst at being called drivable: soil (23 %), drop-off (21 %),
+  hole (16 %; learned and tested mostly on road potholes), bed (11 %).
+- What the numbers cannot tell: the same pictures chose the checkpoint, and none comes from this
+  mower's camera. Of the two sources at mower height, one marks no ground that is forbidden; the
+  other (733 pictures of 2 recordings) gives 2.3 %.
+
 `workshop/train_ground.py` is the same training for either GPU machine (`docs/gpu-machines.md`).
 Nothing steers or stops by the mask, and it is not compiled for the Hailo.
 

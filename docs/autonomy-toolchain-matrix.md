@@ -14,8 +14,20 @@ conda environment `$LB/env` with them. What this file says about those is a reco
 **Moved on the Thor:** GR00T N1.7, Cosmos and 3DGRUT are in `/home/kp/thor-nvidia/nvidia-sim`; the folder this file
 names, `~/thordrive/nvidia-sim`, is a link to it. The owner deleted it on 2026-12-23 to free that disk, and it came
 back from his backup of 2026-12-03 the day after: every file was compared with the backup, and the programs and
-models load on the processors. They have not run on the card since, which is training. Another 43 GB of Cosmos are in
-`/home/kp/cosmos-work`. `~/thordrive/isaacsim` is gone; Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
+models load on the processors. Another 43 GB of Cosmos are in `/home/kp/cosmos-work`. `~/thordrive/isaacsim` is gone;
+Isaac Sim is at `/home/kp/thor-nvidia/isaacsim`.
+
+On the card all three pass again: 2026-12-28, 20:06 to 20:38 UTC, with nothing else on the card and 6 to 14 of the 14
+cores busy. Each check repeats a result this file records and compares.
+
+| Tool | What ran | Result |
+|---|---|---|
+| GR00T N1.7 (stand-in backbone) | one action chunk (1, 40, 17), all finite; median time of each way to run it | PyTorch 163.7 ms, TensorRT bf16 155.2 ms, TensorRT NVFP4 70.7 ms. Recorded in October: 176.2 / 167.9 / 72.4; the check allows a quarter more |
+| 3DGRUT | the recorded garden checkpoint rendered; 300 training steps | PSNR 26.785 on 24 test views, as recorded; loss 0.315 at the start, 0.163 at the end |
+| Cosmos 3 | Reasoner (Edge), Transfer (Nano), the augment step on two SDG frames | 740 tokens in 13.7 s, the answer begins as recorded; 121 frames 832x480 in 343 s, 34.7 dB PSNR to the recorded video; 2 of 2 frames kept by the geometry check |
+
+A run the day before (2026-12-28, 01:35 UTC), beside heavy processor jobs, gave GR00T's right answers at medians of
+256.4 / 255.1 / 182.4 ms, and failed for that alone. A timing on this machine needs free processors, not only a free card.
 
 ## Hosts
 
@@ -531,6 +543,45 @@ the approach tests (R34, on hold).
 
 The emulation needs no graphics card: on the workshop's processor it takes about 190 s to prepare and 2 s a photo, and
 gave the same boxes as on the 3080 Ti for 23 of 24 photos (largest difference in confidence 0.03).
+
+### The final model on the chip (2026-12-28)
+
+`real_v2` ended its 150 rounds on 2026-12-27. `thor-final-hef` took round 115, the better of the two rounds kept, by the
+head the chip gets (the 944 dev photos: mean AP of the classes with 20 boxes 0.395 against 0.376 for round 150), and
+went through the table above by itself, at the first try:
+
+- Converted on the workshop's processor at level 1 in 4 h 23 min, of which 2 h 42 min bias correction: `HAILO8L`,
+  44.3 MB, 6 contexts, DFC 3.34.0, 1,024 calibration photos. Scoring the original and the emulation there took 45 min more.
+- On the Pi the live detector was off for 3 minutes (06:46:07 to 06:49:07 UTC) and came back with the zoo model.
+  57 ms a picture through `HailoDriver`, as the trial model.
+
+The 1,164 held-out photos with 3,228 boxes of the trial above. Found: a box of the right class at 0.25, IoU 0.5.
+
+| | float ONNX | HEF | HEF +0.26 |
+|---|---|---|---|
+| recall / precision at 0.25, all 61 classes | 0.643 / 0.753 | 0.632 / 0.753 | 0.657 / 0.715 |
+| person, pet, wildlife and child together: recall (wrong boxes) | 0.751 (535) | 0.737 (515) | 0.763 (644) |
+| person, recall | 0.755 | 0.696 | 0.728 |
+| child, recall | 0.787 | 0.842 | 0.869 |
+| pet, recall | 0.795 | 0.778 | 0.790 |
+| wildlife, recall | 0.661 | 0.661 | 0.683 |
+| classes that lose more than 0.10 recall (`--baseline`) | | planter (8 to 6 of 20 found) | none |
+
+- **A trained model converts far better than the trial of round 6.** Without any correction the chip finds 98 of 100 of
+  what the float model finds, at the same precision; the trial found 70 of 100 and needed `logit_offset` 1.07. This model
+  needs 0.26, and with it passes `--baseline`. The offset lowers every threshold a little: 845 wrong boxes against 683.
+- **The emulation predicted the chip again:** recall 0.635 and an offset of 0.27 emulated, 0.632 and 0.26 on the chip.
+  Mean AP50 of the 19 classes with at least 20 boxes: float 0.486, emulated 0.473 (97 % kept). On the chip itself only
+  the threshold 0.25 was measured.
+- On the chip `person` loses recall and `child` gains it, with more wrong `child` boxes (87, 129, 164). Both are hard-stop
+  classes. Whether the chip calls some adults children has not been looked at.
+- **Nothing is installed.** The Pi runs the zoo model. Of "For every HEF", steps 1 to 3 are done: the run that decides is
+  the `HEF +0.26` column, made with schema `/2` and the offset, and it passed `--baseline`. The sidecar beside the HEF is
+  still schema `/1`; the corrected one is `corrected.json` in the folder below, and it is the one to install. Step 4 is
+  open: the second look, the class limits, and the approach tests (R34, on hold).
+
+Files: `~/lawnberry-data/experiments/final_hef/real_v2_8c9b4e7e80b0_150ep_final/` (`score.txt`, `chip.txt`, the three
+reports) and `~/lawnberry-data/research/detector_v3/README.md`, section 9.
 
 ### Converting on a graphics card: no proven gain (2026-12-23)
 

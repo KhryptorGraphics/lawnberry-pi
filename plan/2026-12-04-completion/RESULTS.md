@@ -777,3 +777,73 @@ took the PR's board-neutral wording ("this board" instead of "this Orange Pi") o
 - Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The platform stays `enabled: false`.
 - Not measured: anything on the mower. The rule for a covered or dark lens has not met one on the Pi yet; it holds only drives
   that the Thor plans.
+
+## v3.1.0-rc5 on the Pi 5, 2026-12-27 23:43 UTC
+
+- Tag `v3.1.0-rc5` = `366274c6`, `main` after #93. New against rc4: #92 (the records of rc4, the `.env` check that downloads for
+  itself) and #93 (nothing drives, records or learns through a covered lens).
+- Pi 5: installed as `docs/runbooks/deploy.md` says, 23:43 UTC, without an undo. Nothing was built: rc5 changes no setting, unit,
+  database layout, package or page of the dashboard. The camera service, the backend and the frontend were restarted. All five
+  services active, no restart since; `/health` answers; the tilt sensor, both eyes, the Hailo's and the Alta's detector work as before.
+- The installing script now refuses while a model is scored on the Hailo chip (`hef-score`), and waits when that begins during the
+  installation: a restart of the camera service would end that run, and it is not repeated by itself.
+- The Alta keeps rc3 and the clock setting of rc4; rc5 has no change for it.
+- Both sides hold a latched fault, as after every restart (R36). A person re-arms them. The platform stays `enabled: false`.
+- Not measured: anything on the mower. The rule of #93 has not met a covered or dark lens on the Pi: from 20:23 to 23:53 UTC the left
+  eye's picture was read every 20 s (615 times) and was never dark.
+
+## The yard detector on the Pi's chip, the first dark picture, and two hours without the Pi: 2026-12-28, 00:10 to 06:50 UTC
+
+- **The yard detector.** The training of the 61-class detector (`real_v2`) ended on 27 December after 150 rounds. Its round 115
+  was converted for the Hailo-8L on the workshop's processor (01:15 to 05:38 UTC, at the first try) and scored on the Pi 5's
+  chip from 06:46:07 to 06:49:07 UTC. The live detector was off for those 3 minutes and is back with the zoo model.
+- On 1,164 held-out photos the chip finds 0.632 of the 3,228 boxes at confidence 0.25 (the float model: 0.643) at the same
+  precision, 0.753; of people, pets, wildlife and children together 0.737 (0.751). With `logit_offset` 0.26 no class loses more
+  than 0.10 recall against the float model. The table: `docs/autonomy-toolchain-matrix.md`, "The final model on the chip".
+- **Nothing is installed.** No yard model runs on any board. The run with the offset is the one that decides, and it passed.
+  Still to do for this model: the second look, the class limits and the approach tests (R34, on hold), and then installing
+  it with the corrected sidecar.
+- **The rule of #93 met its first dark picture on the Pi.** At 04:24:50 UTC the light went off in the room where the mower's
+  camera stands. Between two readings 20 s apart the mean grey of the left eye's picture fell from 22.7 to 2.5; the rule said
+  "sees nothing", and the detector went from live to stale with "the left lens of the stereo camera sees nothing: is it covered,
+  or is it too dark or too bright?". All 105 readings to 04:59 UTC said the same and none flickered; the detector still said so
+  at 06:50 UTC. The picture is a dark room with one small lamp. Not seen yet: the way back when the light returns.
+- **The Pi 5 was off from 00:11 to 02:09 UTC.** Its own log says "Undervoltage detected!" at 00:10:20 and at 00:11:25, the only
+  such lines since 20 December, and ends there, without a shutdown; the Alta saw the cable to it go dead a second later. Its
+  HaLow radio stayed associated to the access point meanwhile. It started again at 02:09:06 UTC; how is not on record. After it:
+  `v3.1.0-rc5`, every service active, 5.0 V at the input, no throttle flag, the latched faults of every restart. The Pi's
+  supply needs a look before anything drives.
+- Not measured: anything on the mower.
+
+## The ground-type model, the restored tools on the card, and the Pi 5 without power again: 2026-12-28 and 29
+
+- **The ground-type model is trained.** `ground_v1` ended its 100 rounds on 2026-12-28 at 19:28 UTC after 17.5 hours on the
+  Thor (the trainer's best mean IoU 0.72, at round 98). The follow-up exported it to ONNX (the same class as the checkpoint on
+  every pixel of 18 held-out pictures) and scored it on 5,519 held-out pictures of 9 public sources, each at its own size.
+- Of the ground a mower must not drive on, 5.6 % was called drivable; counting only what does damage (bed, water, drop-off,
+  hole, hard obstacle, other), 3.0 %. Of the drivable ground, 5.4 % was called not drivable. Mean IoU of the 13 classes: 0.74.
+  Worst: soil (23 % called drivable), drop-off (21 %), hole (16 %; learned and tested mostly on road potholes), bed (11 %).
+- What these numbers cannot tell: the same pictures chose the checkpoint, and none comes from this mower's camera. Of the two
+  sources at mower height, one marks no ground that is forbidden; the other (733 pictures of 2 recordings) gives 2.3 %.
+  The model is not compiled for the Hailo, and nothing steers or stops by its mask. `docs/ai-architecture.md`.
+- **GR00T, Cosmos and 3DGRUT pass on the Thor's card again** (2026-12-28, 20:06 to 20:38 UTC, nothing else on the card):
+  their first run there since they came back from the backup. `docs/autonomy-toolchain-matrix.md`, "Moved on the Thor".
+  A run the day before, beside heavy processor jobs, had given GR00T's right answers at 1.5 to 2.5 times its recorded time.
+- **The Pi 5 was without power a second time**, from 2026-12-28 14:25:53 UTC to 2026-12-29 18:18 UTC. Its log ends in the
+  middle of ordinary requests: no shutdown, and this time no "Undervoltage detected!" line before it. How it came back is not
+  on record. After it: `v3.1.0-rc5`, every service active, 5.08 V at the input, no throttle flag, the latched faults of every
+  restart. Two losses of power in two days: the supply needs a look before anything drives.
+- **The Pi's daily package update restarts the mower's services.** On 2026-12-28 at 11:30:40 UTC and on 2026-12-29 at
+  19:06:59 UTC, each time within half a minute of an `unattended-upgrade` run that replaced libraries, the camera service and
+  the backend were stopped and started (on the 28th ssh, the firmware updater and `lawnberry-remote-access` with them, and
+  the outputs guard with the backend). The stops were clean, and nothing was driving. By all signs this is `needrestart` 3.6,
+  which is installed: nothing on the Pi tells it to leave the mower's units alone. On a mower at work the control software
+  would be restarted at an hour nobody chose. Not changed: what the Pi may update by itself is the owner's decision.
+- Both update runs also ended with an error: the stock kernel package `6.8.0-1068-raspi` cannot be configured, because the DKMS
+  module `spi-gpio-paced` 1.0 does not build for it. The Pi runs `6.12.21-morse+`, and the update tries again every day.
+- **The rule of #93 lets go by itself.** The camera service that began on 2026-12-28 at 02:09:31 UTC with the rule's message was
+  live when the light went off at 04:24 UTC: the same process, which writes the message again only after ten seconds of seeing.
+  The message came at both starts after the power returned (also 2026-12-29, 18:18:51 UTC) and not at the restart of 19:07 UTC,
+  after which the detector is live. The return of daylight on the 28th is not in the log: the service writes only when a lens
+  stops seeing, and the power went at 14:25 UTC.
+- Not measured: anything on the mower.

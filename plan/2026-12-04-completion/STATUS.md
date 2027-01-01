@@ -1,7 +1,10 @@
 # Completion status: 2026-12-24
 
-**Since then (2026-12-27):** #83 to #91 are merged. The Pi 5 runs `v3.1.0-rc4`; the Alta runs `v3.1.0-rc3` with the
-repository's stereo relay and the clock setting of rc4 (`RESULTS.md`, last two sections). The rest of this page is of 24 December.
+**Since then (2026-12-29):** #83 to #93 are merged. The Pi 5 runs `v3.1.0-rc5`; the Alta runs `v3.1.0-rc3` with the
+repository's stereo relay and the clock setting of rc4. The yard detector's training has ended: its best round is converted
+for the Hailo-8L and was scored on the Pi's chip, and it is installed nowhere. The ground-type model's first training has
+ended; it is scored on held-out pictures and runs nowhere. The Pi 5 lost its power twice (27 and 28 December), and its daily
+package update restarts the mower's services (`RESULTS.md`, last five sections). The rest of this page is of 24 December.
 
 Where the project stands on 2026-12-24, written from `main` (`cca58921`), the tags up to
 `v3.1.0-rc2`, `RESULTS.md`, the journal and what was read on the boards today between 06:30 and
