@@ -145,6 +145,14 @@ The owner confirmed that after a hazard-triggered protective stop, Thor should a
 
 **Design references for qualified review:** ISO 13850:2015, [Safety of machinery — Emergency stop function](https://www.iso.org/standard/13850), and ISO 18497-2:2024, [Design principles for obstacle protection systems](https://www.iso.org/standard/82686.html). Determine the actual standards applicable to this specific mower conversion with a qualified reviewer. Do not claim compliance from this document or the mere existence of a software stop function.
 
+### CR-12 — Engine idles during recoverable protective stops
+
+The owner confirmed that in a recoverable fault or protective stop, the intended safe operating state is stopped mower movement, throttle at idle, and blades disengaged, while the engine remains running at idle when safe and permitted. This supports conditional Thor-led mission resumption without an engine restart.
+
+- Apply this normal recoverable-stop behavior to the previously approved controller/communication/perception stop conditions and recoverable hazard stops, while maintaining the independently validated safe-stop and interlock requirements. The surviving controller must be able to request throttle idle as part of CR-01. A commanded idle value is not proof of achieved throttle/engine state.
+- This requirement does not authorize keeping the engine running during a condition in which that would be unsafe, bypassing OEM interlocks, clearing an emergency-stop latch, or enabling automatic ignition/cranking. The scope and independent authority for engine-kill under severe or nonrecoverable faults remain to be decided and validated. The current manual engine-start rule remains unchanged.
+- If engine operation ceases or cannot be verified, do not assume automatic restart or permit blade/motion commands contrary to validated interlocks. Conditional mission resumption remains governed by CR-08 and CR-11.
+
 ### Required behavior matrix
 
 | Condition | Target behavior |
@@ -161,6 +169,7 @@ The owner confirmed that after a hazard-triggered protective stop, Thor should a
 | One required HaLow base station/path unavailable but another still provides verified Thor supervision | Initiate local motion stop and PTO disengagement; inhibit continued mowing. Preserve remaining path for stop/status/diagnostics only as applicable. |
 | Pi fails | Alta independently requests/achieves safe motion stop, throttle idle and PTO disengagement; no continued mowing. |
 | Alta fails | Pi independently requests/achieves safe motion stop, throttle idle and PTO disengagement; no continued mowing. |
+| Recoverable fault / protective stop, engine safely running | Motion stopped, throttle idle, blade disengaged; leave engine idling if permitted by verified safeguards. Do not automatically crank a stopped engine. |
 | Both recover after peer fault | Automatically restore peer-fault authorization when validated; no manual reauthorization for that fault. CR-08 additionally permits Thor to initiate a fresh mission resume only once all required links/controllers and safeguards are verified. |
 | Thor and both required AP paths return healthy after interruption | Restore the relevant communication authorization after checks; Thor automatically issues a new mission-resume command if all CR-08 conditions pass. |
 | Independent active stop, unsafe surroundings or unverified safety state after recovery | Keep motion/PTO inhibited; automatic mission resumption must remain blocked. |
@@ -275,6 +284,13 @@ Produce a pre-change impact summary with named owners, inputs, outputs, failure 
 - Gate automatic resumption on all CR-08 and CR-11 prerequisites: healthy required controllers, links and perception systems, qualified current clearance, supported mission state, all relevant interlocks and a fresh valid Thor resume command. Do not restart based on disappearance of an object, raw detector confidence, reconnect, or generic clear-stop command alone.
 - Add isolated simulation tests and qualified controlled hardware acceptance criteria. Use nonhuman test fixtures and established safeguarded procedures for physical verification, not exposure of people or animals to the running machine. Explicitly report validation gaps and keep actual autonomous restart disabled until adequate protection is demonstrated.
 
+### WP-03E — Apply recoverable-stop engine/throttle policy (CR-12)
+
+- Review tractor stop/actuator services, redundant throttle path, engine-running indication, relay configuration, existing OEM interlocks and engine-control rulings. Define a recoverable-stop command/state distinct from an engine shutdown or severe protective fault.
+- Make recoverable-stop paths consistently request neutral/safe motion, throttle idle and PTO OFF while preserving safe permitted engine idle. Report actual output/engine evidence and keep unresolved conditions inhibited. Do not invent engine-running thresholds or use a command as physical-state proof.
+- Preserve manual engine start and all independent emergency/engine shutdown safeguards. Do not add automatic starter or ignition functions or assume the engine-kill relay is operational; record severe-fault engine-kill policy and hardware verification as future work.
+- Test recoverable controller, radio, Thor, perception and hazard stop paths for throttle-idle and blade-off requests; simulate an engine that stalls, engine-state uncertainty, and independent severe-fault overrides. No automatic cranking, no commanded motion/PTO against safety interlocks. Verify actual safe states in qualified hardware acceptance before enabling the physical mower.
+
 ### WP-04 — Verification and deliverables
 
 Use repository-native tests in `tests/unit/`, `tests/integration/`, `tests/contract/`, appropriate Alta-side tests, and frontend tests. Add cases for unsafe failure paths, not just success.
@@ -321,6 +337,8 @@ Use repository-native tests in `tests/unit/`, `tests/integration/`, `tests/contr
 | Operator E-stop or independent fault active during peer recovery | Independent inhibit is not cleared by peer recovery. |
 | Repeated peer flapping / reboot / out-of-order messages | No unauthorized motion, competing command ownership or premature permission. |
 | Both controllers fail / common power failure | Document uncovered risks; do not label software-only behavior as independently protected. |
+| Recoverable stop with engine running | Request/verify stopped motion, idle throttle and PTO OFF; engine stays idling only where safe and permitted. |
+| Engine stalls or state becomes unverified during recoverable stop | No automatic cranking; maintain relevant motion/PTO inhibits and report unavailable engine state. |
 | Disabled platform / simulation | No commands go to the real mower; disabled-by-default behavior preserved. |
 
 Simulation and software tests do not prove physical stopping or blade disengagement. Qualified bench and hardware acceptance work must explicitly demonstrate actual lever/motion, throttle-idle and PTO safe states, timing, failure responses, and safe power-loss behavior with validated protective mechanisms before enabling a physical mower. Use measured values rather than invented thresholds.
@@ -358,5 +376,6 @@ These items will be converted to requirements and work packages only after the o
 | 2027-01-01 | CR-09: Owner confirms Hailo-8L, Alta NPU and Thor should each independently trigger a protective stop on a qualifying hazard, without consensus or approval from the other AI tiers, following validation. |
 | 2027-01-01 | CR-10: Owner confirms that failure or unreliable operation of any one required AI perception tier must stop the mower and disengage blades, even if the other two tiers remain operational. |
 | 2027-01-01 | CR-11: Owner confirms Thor should automatically resume following a hazard-triggered protective stop only when the area is reliably verified safe and all recovery conditions pass; no manual intervention solely for the resolved protective hazard. |
+| 2027-01-01 | CR-12: Owner confirms the engine should remain safely idling during recoverable stops, with mower movement stopped and blades disengaged, to support resumption without an engine restart. Manual engine starting remains unchanged. |
 
 Continue adding owner-confirmed changes as numbered requirements, implementation work packages, and measurable acceptance criteria. Do not convert speculative recommendations into implementation requirements. Keep the original master architecture unchanged until the review is complete and the authorized changes are implemented and verified.
