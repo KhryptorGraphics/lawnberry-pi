@@ -264,7 +264,7 @@ retry re-asserts every `stop_retry_interval_s`; `stop_pending` keeps motion refu
 |---|---|
 | `main.py` | App assembly, lifespan (see §3.1), router mounting, middleware |
 | `api/` | Legacy modules (`rest.py` monolith `/api/v2`, `rest_v1.py` `/api/v1`, `mission.py`, `navigation.py`, `fusion.py`, `dashboard.py`, `health.py`, `status.py`, `metrics.py`, `safety.py`) and current `api/routers/*.py` (25 modules) |
-| `services/` | Domain layer, one long-lived service per concern (~70 modules) |
+| `services/` | Domain layer, one long-lived service per concern (62 modules) |
 | `drivers/` | `actuators/` (PCA9685, tractor servos/relays), `sensors/` (GPS, IMU, ToF, INA3221, BME280, stereo), `ai/` (Hailo, YOLO26 decode, VLA) |
 | `safety/` | E-stop, watchdog, triggers, tractor safety monitor, obstacle stop (high risk) |
 | `nav/` | Pure algorithms: coverage planner/rows/patterns, geofence/fence limits, fix limits, odometry, path follower/planner, heading estimator, thor_strategist, pose tracker |
@@ -585,7 +585,7 @@ limit, CSP `default-src 'self'`, `sitefile.py` reading `/etc/lawnberry/site.env`
 - `tests/integration/` (39), `tests/hil/`, `tests/soak/`, `tests/fixtures/`.
 - `tests/conftest.py` sets `SIM_MODE=1`, `OPERATOR_AUTH_REQUIRED=0`, permissive rate limits; resets auth counters,
   network budgets and the E-stop latch between tests. No global singleton reset beyond that — reset what you touch.
-- `frontend/tests/unit` (63 specs) + e2e; `panels/*/tests` (altapanel tests are not run by any workflow).
+- `frontend/tests/unit` (62 `*.spec.ts` files) + e2e; `panels/*/tests` (altapanel tests are not run by any workflow).
 
 ### 10.3 CI gates (`.github/workflows/`)
 
@@ -691,7 +691,7 @@ limit, CSP `default-src 'self'`, `sitefile.py` reading `/etc/lawnberry/site.env`
 | `systemd/` | Unit files, timers, `install_services.sh`, per-role subdirectories |
 | `scripts/` | Ops, CI checks, diagnostics, installers (`halow_*`, `check_*`, `eval_detector.py`, `capture_yard_frames.py`) |
 | `config/`, `spec/hardware.yaml` | Runtime config (+ `.local.yaml` overlays), canonical hardware registry |
-| `tests/{unit,contract,integration,hil,soak,fixtures}` | Backend pytest suites (428 files) |
+| `tests/{unit,contract,integration,hil,soak,fixtures}` | Backend pytest suites (428 tracked files, 392 `test_*.py`) |
 | `docs/` | Architecture, runbooks (`docs/runbooks/`), model cards (`docs/models/`), codemaps, this document |
 | `hardware/` | CAD and board files (`mounts/`, `base_station/`, `halow/`, `control/`) |
 | `plan/`, `memory/agent_journal.md`, `.specify/` | Plans/results, append-only journal, constitution/templates |
