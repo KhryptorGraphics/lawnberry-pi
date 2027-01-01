@@ -49,6 +49,19 @@ The owner confirmed that redundancy means the **full operational software stack 
 
 **Related owner-approved change:** both controllers must have redundant throttle control and independently return the throttle to idle on a peer fault. The current master document reserves throttle for the Pi (R6); reconcile that owner ruling as well as R36. Engine cranking and ignition/engine-kill policy have not been changed.
 
+### CR-04 — Physical sensor and acquisition redundancy
+
+The owner confirmed that redundancy must extend to physical sensors, not just duplicated software. Both onboard computers independently process sensor data and evaluate sensor-dependent control and safety conditions. Provide each controller with its own locally accessible IMU for independent tilt and orientation monitoring; the current single Sense HAT on the Alta is not sufficient for that target.
+
+- Inventory the mower's physical sensors and data-acquisition paths, including IMU, RTK GNSS, cameras, obstacle/proximity sensing, power/engine monitoring, and actuator position or motion feedback. For each required control/safety function identify independent physical sensor sources, direct acquisition paths, cross-controller data sharing, and current common dependencies.
+- The target is physical redundancy for required sensor functions, not just two copies of a packet from a single sensor. Sharing observations is useful for comparison and fusion but does not by itself provide redundancy against loss of the originating sensor or controller.
+- Use direct local acquisition and board-appropriate drivers for each independent source, exchange time-stamped observations and health/quality metadata, and let each software stack independently evaluate the available inputs. Define and validate mounting, calibration, time synchronization, freshness and units; do not equate missing or invalid measurements with safe/zero measurements.
+- Detect failed, stale, uncalibrated, disagreeing or unavailable sources; treat uncertainty in required safety inputs as an inhibit or safe-stop condition according to the verified safety policy. Neither controller may treat a peer's reported sensor health as its only independent safety check.
+- Keep CR-01's mandated stop on either controller failure. Redundant sensors improve independent monitoring and fault diagnosis; they are not authorization to mow with one controller.
+- Identify the exact remaining duplicated sensor types, interfaces and hardware purchases required before changing the hardware registry or enabling the physical system. Do not assume that duplicate RTK receivers, cameras or other hardware are already installed. Confirm the detailed hardware inventory, electrical compatibility and acceptance plan with the owner before purchasing or modifying hardware. Document unresolved acquisition or common-power dependencies as blockers to a claim of physical redundancy.
+
+The current architecture locates the IMU exclusively on the Alta and RTK/cameras primarily on the Pi. Reconcile the hardware, driver, network and deployment documents with this new target. Keep one owner per physical camera while providing independent physical sensors where redundant acquisition is required.
+
 ### Required behavior matrix
 
 | Condition | Target behavior |
@@ -95,6 +108,14 @@ Produce a pre-change impact summary with named owners, inputs, outputs, failure 
 - Provide startup, restart, service-health reporting, monitoring and deployment validation for both boards. Demonstrate each can independently make its safe-stop decision without accessing the other board's backend. Do not assume synchronized storage, sensor streams or health flags are trustworthy when their owner is unavailable.
 - Keep Pi 5 normal actuator authority separate from parallel computation; no single-board autonomous mowing after peer failure. Any physical dependency gap, incompatible board feature or unavailable source must be reported and resolved or kept disabled, not silently approximated.
 
+### WP-02B — Implement redundant physical sensing and independent sensor processing (CR-04)
+
+- Produce a sensor coverage and dependency matrix for both boards from `spec/hardware.yaml`, `config/hardware.yaml`, local configuration overlays, the master architecture, `backend/src/drivers/sensors/`, `backend/src/services/sensor_manager.py`, navigation and safety sensor consumers, and `alta_imu/`. Identify device ownership, connected interfaces, calibration, health/freshness rules, and what is lost if either computer or individual sensor fails.
+- Support a separate local IMU on each controller with a compatible driver and verified configuration. Continue allowing authenticated, time-stamped peer observations for comparison, while each stack can independently evaluate tilt and orientation from its own source. Preserve existing validated safety thresholds; do not invent mounting transforms, limits or measurements.
+- Design the remaining redundant sensor acquisition architecture against the coverage matrix, including RTK positioning, cameras, obstacle sensing and physical output/actuation feedback where required. Record the proposed duplicate hardware, bus/pin/address needs, power and common dependencies; obtain qualified hardware review and owner confirmation of the exact equipment. Do not treat one shared physical device as independent redundant hardware.
+- Implement consistent sensor validity, calibration, timestamps, status and discrepancy handling across both stacks, including independent local safety evaluation. Distinguish physical device failure, stale peer data, and conflicting sensor reports in telemetry. Do not automatically average or dismiss inconsistent safety-relevant inputs without a validated policy.
+- Add board-specific driver and sensor-fusion tests, cross-controller data exchange tests, independent-sensor loss and disagreement tests, and a measured hardware acceptance checklist. Update the hardware registry and relevant configuration/documentation with verified hardware details only. Keep unverified capabilities disabled.
+
 ### WP-03 — Implement automatic controller-fault recovery
 
 - Update the peer state machine and recovery behavior on both controllers; remove the old requirement for operator rearm solely on peer recovery.
@@ -113,6 +134,8 @@ Use repository-native tests in `tests/unit/`, `tests/integration/`, `tests/contr
 | Pi process unavailable / complete Pi health loss | Alta independently requests safe stop, throttle idle and PTO OFF without waiting for Pi. |
 | Alta unavailable | Pi independently requests safe stop, throttle idle and PTO OFF without waiting for Alta. |
 | Redundant stack parity / independent process failure | Both stacks execute required control, navigation, safety, and monitoring logic on their respective boards; loss of either backend does not prevent the other's safe-stop decision. |
+| Independent local IMU on each board | Each controller obtains and evaluates its own calibrated IMU data without relying on the peer; independent source loss is reported and handled according to the verified safety policy. |
+| Sensor redundancy and disagreement | Sensor sources and acquisition paths are genuinely independent for the claimed function; loss, stale data or conflicting measurements do not produce false safe/healthy state. |
 | Peer-only sensor or mission-state source unavailable | Missing input is reported; no fabricated data, false readiness or dependence on the failed peer for safe stop. |
 | Stale mission/authorization state or disagreement | No competing physical actuation; recovery does not restore authority until validated. |
 | Both alive but Ethernet link partitioned | Neither side continues autonomous mowing; no conflicting commands. |
@@ -136,7 +159,7 @@ These items will be converted to requirements and work packages only after the o
 |---|---|---|
 | AR-01 | Redundant actuation | Throttle redundancy is confirmed; validate steering/throttle servo multiplexer arbitration, independent PTO control and physical feedback with the hardware review. |
 | AR-02 | Physical safeguards | Revisit common-cause failure, independent hardware watchdog and physical emergency stop; existing owner decisions remain unchanged until explicitly revised. Preserve OEM interlocks. |
-| AR-08 | Redundant stack dependencies | Full software-stack redundancy is confirmed; review exact sensor access, accelerator-specific capabilities, resource ownership, and remaining hardware single points of failure. |
+| AR-08 | Redundant stack dependencies | Full software-stack and physical sensor redundancy are confirmed (including independent local IMUs); finalize exact sensor inventory, duplicate devices, accelerator-specific capabilities, resource ownership, and remaining hardware single points of failure. |
 | AR-03 | Recovery | Clarify whether a mission can resume automatically, when a new motion/PTO command is permissible, and which faults require separate handling. |
 | AR-04 | Perception | Evaluate independent outdoor obstacle sensing, ground/cut-line models, blind zones and local multisensor protection; keep current detectors advisory until validated. |
 | AR-05 | Navigation | Evaluate wheel-speed and steering feedback, heading and sensor fusion, measured stopping distance and geofence margins. |
@@ -150,5 +173,7 @@ These items will be converted to requirements and work packages only after the o
 | 2027-01-01 | CR-01: Pi 5 primary; Pi and Alta both capable of steering, throttle, and blade PTO control. Either must independently stop movement, idle throttle, and disengage blades when the other fails. |
 | 2027-01-01 | CR-02: No manual reauthorization required solely for a recovered peer-controller fault. Automatic restart of motion/blades is a separate unresolved question. |
 | 2027-01-01 | CR-03: The owner confirms both onboard computers must run the full operational software stack correctly, with independent control and safety execution. The Pi 5 remains the primary physical actuator authority during healthy operation. |
+
+| 2027-01-01 | CR-04: Owner confirms extending redundancy to physical sensors, including independent local IMUs on both onboard computers, independent processing of sensor data, and design review of the remaining redundant sensor hardware/acquisition paths. |
 
 Continue adding owner-confirmed changes as numbered requirements, implementation work packages, and measurable acceptance criteria. Do not convert speculative recommendations into implementation requirements. Keep the original master architecture unchanged until the review is complete and the authorized changes are implemented and verified.
