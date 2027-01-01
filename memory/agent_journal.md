@@ -2727,3 +2727,51 @@ gate runs on 2 January.
 
 `AGENTS.md` and the documents above now name the installed model. Built on the records of #94, merged to `main`
 as `b99eb912` on 1 January 2027.
+
+## 2026-12-27 - The trainer scores the head the chip gets, and can leave a doubtful spot alone
+
+The yard detector of December (`real_v2`, 150 rounds, five days) ended at 0.32 mAP50-95 on its validation photos. A look at where
+the score is lost found four things; two of them are in the trainer and are repaired here. Nothing was trained with this yet.
+
+**The training scored a head the chip does not get.** YOLO26 has two outputs: one that needs duplicate removal and one that does
+not. The export for the Hailo holds the second. Ultralytics 8.4.232 validates the first unless `nms=False` is passed, and
+`workshop/train_detector.py` did not pass it. So the curve, the choice of `best.pt` and the early stop followed the wrong head; on
+the right one round 115 scores 0.308, not 0.320. The loss columns of `results.csv` were the right head's all along, which is how
+the two could be told apart. The trainer passes `nms=False` now, the final validation too (a checkpoint does not remember it), and
+the manifest names the head. A run started before this resumes and is validated the old way.
+
+**Silence was read as "nothing there".** The photos come from sources that label different things. Of 155,102 training photos,
+95 of 100 say nothing about signs, 96 nothing about poles, 97 nothing about toys; the library trains every spot without a box as
+background for every class. On the photos that are complete for a class, the 15 classes that have such photos score 0.49 instead
+of the 0.45 the trainer counts for them; for 13 more classes no photo can tell, and their score is not known. A source can now
+carry `ignore/` files: boxes where the photo does not say whether a class is there (`workshop/ignore_bands.py`). They travel
+through mosaic and scaling as extra rows with the class id raised by 61, never reach the box assigner, and switch the class loss
+off where an anchor lies inside one and no real box claims it. Without ignore rows the loss equals the library's to the last bit.
+
+| Checked on the processor, 2 rounds, 32 photos with 205 ignore rows | Result |
+|---|---|
+| `args.yaml` | `nms: false`, `save_period: 1`, `optimizer: MuSGD`, `lr0: 0.0005` |
+| class rows from the Objects365 start weights | 14 of 61 copied (6 before); pet, planter and tool equal dog, potted plant and shovel; our flower bed no longer takes their furniture bed |
+| ignore rows | 205 reach the loss, none the assigner |
+| the saved weights | load without this repository; no trace of the module in the file |
+
+**Three smaller things.** `--save-period` keeps every tenth round, because only two were kept of the five days and "best" was
+chosen by jumps as large as one rare class. `--hyp KEY=VALUE` hands a setting to the library: the run used the rate for training
+from nothing (0.01), 12 to 55 times the makers' own for trained start weights. The library ignores `lr0` unless an optimizer is
+named with it; the script says so. `--start-names objects365` copies the class rows of classes the start weights name differently.
+
+**Not in this change:** the corpus with the ignore files, the Open Images photos that were lost between the two corpora, and any
+measured gain. The findings and the plan: `docs/ai-training-pipeline.md`, "The next training".
+
+## 2026-12-27 - The round called 113 was round 115
+
+The numbers of 26 December for cords and for the second look at the middle of the picture were said to come from "epoch 113" of
+the running training. They came from round 115. The copy of `best.pt` taken that day and the copy taken on 27 December are the
+same file (SHA-256 `5ac37856ec54dac8...`), its own counter says epoch 114 counted from 0, and `results.csv` has the best score
+in its row 115 (0.3203). The finished training's `best.pt`, the one converted for the chip, holds the same weights with the
+optimizer removed: the small-things test gave the same output file byte for byte with both. So those numbers are the finished
+model's, and nothing measured changes; only the name was wrong by two rounds. `docs/ai-architecture.md` is corrected; the
+journal entries of 26 December keep their wording.
+
+Measured the same evening with the head the chip gets, on the same weights: 65 of 100 small people and animals found with one
+look and 79 with two, at 8 false stops on 690 lawn photos, the same as with the other head.

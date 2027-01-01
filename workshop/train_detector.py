@@ -14,6 +14,10 @@ The next detector starts from the last one's ``best.pt`` and learns from the pho
 mower's own recordings (``workshop.label_recordings``) together; ``--fraction`` makes it shorter
 by taking a share of the photos. The recipe: docs/ai-training-pipeline.md, "The next training".
 
+Training validates, chooses ``best.pt``, stops early and gates on the one-to-one head
+(``nms=False``), the one the chip runs. A source may carry ``ignore/`` files beside ``labels/``:
+boxes where its photo does not say whether a class is there (``workshop.ignore_bands``).
+
 Writes ``models/yolo26s_<tag>/`` in the data folder (``python3 -m gpu_host data``), named so
 whatever the size: ``dataset/data.yaml``, weights,
 ``best.onnx`` (opset 17, simplified, end2end for the Hailo zoo yolo26 parser),
@@ -33,6 +37,7 @@ decision, and it refuses thin evidence too.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -41,11 +46,38 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+import yaml
+
 from gpu_host.tracks import data_dir
 from workshop.classes import CLASSES, NAMES, RECALL_GATE
 from workshop.export_detector import export_hailo_onnx
 
 IMG_EXTS = (".jpg", ".jpeg", ".png")
+
+#: The library's training settings that ``--hyp`` may change; the script decides all others itself.
+HYP_KEYS = tuple(
+    "lr0 lrf momentum weight_decay warmup_epochs warmup_momentum warmup_bias_lr optimizer cos_lr "
+    "close_mosaic mosaic mixup cutmix scale translate degrees shear perspective fliplr flipud "
+    "hsv_h hsv_s hsv_v box cls dfl cls_pw multi_scale freeze nbs".split()
+)
+
+#: ``--start-names objects365``: classes of the start weights (spelled as in the checkpoint's own
+#: ``names``) that are one of ours under another name. The library copies a class row from the start
+#: weights only between equal names, so these are renamed in memory before training. ``person``,
+#: ``bicycle``, ``swing``, ``toy`` and ``umbrella`` are spelled alike already. Their ``bed`` is
+#: furniture and ours a flower bed: it gets a name that is none of ours.
+OBJECTS365_TO_YARD = {
+    "dog": "pet",
+    "wild bird": "wildlife",
+    "barrel/bucket": "bucket",
+    "trash bin/can": "bin",
+    "potted plant": "planter",
+    "soccer": "ball",
+    "traffic sign": "sign",
+    "shovel": "tool",
+    "chair": "furniture",
+    "bed": "bed (furniture)",
+}
 
 
 def _images(d: Path) -> list[Path]:
@@ -96,13 +128,16 @@ def stage_dataset(
 
     ``share`` takes so much of each source's training pictures, by their names. The mower's own
     recordings are few and what a training is for: they are always taken whole.
+
+    A source's ``ignore/`` files (named like its ``labels/``) go to the staged ``ignore/`` under
+    the same names as their labels; ``ignore`` counts them.
     """
-    stats: dict = {"train": 0, "val": 0, "per_source": {}}
+    stats: dict = {"train": 0, "val": 0, "ignore": 0, "per_source": {}}
     for idx, (src, is_real) in enumerate(sources):
         prefix = f"s{idx}_"
         has_splits = (src / "images" / "train").is_dir()
         whole = share >= 1 or _is_recordings(src)
-        n_tr = n_va = 0
+        n_tr = n_va = n_ignore = 0
         for img in _images(src):
             if not is_real:
                 split = "train"  # SDG never validates
@@ -116,7 +151,12 @@ def stage_dataset(
             lab = _label_for(src, split, img.stem) or _label_for(src, "", img.stem)
             if lab is None:
                 continue  # unlabeled image: not part of the training set
-            for sub, sfile in (("images", img), ("labels", lab)):
+            files = [("images", img), ("labels", lab)]
+            ignore = src / "ignore" / lab.relative_to(src / "labels")
+            if ignore.is_file():
+                files.append(("ignore", ignore))
+                n_ignore += 1
+            for sub, sfile in files:
                 dst = out / sub / split / (prefix + sfile.name)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 if not dst.exists():
@@ -133,9 +173,11 @@ def stage_dataset(
                 n_va += 1
         stats["train"] += n_tr
         stats["val"] += n_va
+        stats["ignore"] += n_ignore
         stats["per_source"][str(src)] = {
             "train": n_tr,
             "val": n_va,
+            "ignore": n_ignore,
             "real": is_real,
             "prefix": prefix,
         }
@@ -226,6 +268,45 @@ def yard_trainer() -> type:
     return YardTrainer
 
 
+def _trainer_class(ignore_bands: bool) -> type:
+    """The run's trainer; with ``ignore_bands`` it applies the staged ``ignore/`` files."""
+    if not ignore_bands:
+        return yard_trainer()
+    from workshop.ignore_bands import ignore_trainer
+
+    return ignore_trainer(yard_trainer())
+
+
+def _rename_start_classes(names: dict[int, str]) -> None:
+    """Give the start weights' classes our names where they mean the same."""
+    ids = {name.strip().lower(): i for i, name in names.items()}
+    missing = [name for name in OBJECTS365_TO_YARD if name not in ids]
+    if missing:
+        raise SystemExit(
+            "--start-names objects365: the start weights have no class "
+            + ", ".join(map(repr, missing))
+        )
+    for theirs, ours in OBJECTS365_TO_YARD.items():
+        names[ids[theirs]] = ours
+
+
+def _hyp_setting(text: str) -> tuple[str, object]:
+    """One ``--hyp KEY=VALUE``: an allowed setting and its value, read as YAML."""
+    key, separator, raw = text.partition("=")
+    refusal = f"{text!r}: give KEY=VALUE with KEY one of {', '.join(HYP_KEYS)}"
+    if not separator or key not in HYP_KEYS or not raw.strip():
+        raise argparse.ArgumentTypeError(refusal)
+    try:
+        value = yaml.safe_load(raw)
+    except yaml.YAMLError as exc:
+        raise argparse.ArgumentTypeError(refusal) from exc
+    if isinstance(value, str):
+        # YAML reads 5e-4 as a word, which the library refuses only after the photos are staged.
+        with contextlib.suppress(ValueError):
+            value = float(value)
+    return key, value
+
+
 def evaluate_gate(
     per_class: Mapping[str, Mapping], per_class_error: str | None, *, smoke_sdg_val: bool
 ) -> dict:
@@ -299,7 +380,7 @@ def staged_digest(ds_dir: Path) -> str:
     """A digest of the staged files (relative path and size), not their contents."""
     entries = []
     for split in ("train", "val"):
-        for sub in ("images", "labels"):
+        for sub in ("images", "labels", "ignore"):
             folder = ds_dir / sub / split
             if not folder.is_dir():
                 continue
@@ -340,6 +421,13 @@ def recipe_mismatch(recipe: Mapping, a, run_dir: Path, patience: int) -> list[st
             problems.append(f"{key} {recipe.get(key)!r} != {getattr(a, key)!r}")
     if recipe.get("patience") != patience:
         problems.append(f"patience {recipe.get('patience')!r} != {patience}")
+    if recipe.get("hyp", {}) != a.hyp:
+        problems.append(f"hyp {recipe.get('hyp', {})!r} != {a.hyp!r}")
+    bands = recipe.get("ignore_bands", False)
+    if a.ignore_bands != "auto" and (a.ignore_bands == "on") != bands:
+        problems.append(
+            f"--ignore-bands {a.ignore_bands}, but the run used {'them' if bands else 'none'}"
+        )
     return problems
 
 
@@ -468,9 +556,42 @@ def main() -> None:
         help="recipe smoke only: md5-split SDG into train/val when no real "
         "data exists yet; metrics are NOT a recall gate",
     )
+    ap.add_argument(
+        "--save-period",
+        type=int,
+        default=10,
+        metavar="N",
+        help="keep the weights of every Nth round as epochN.pt; 0 keeps none",
+    )
+    ap.add_argument(
+        "--hyp",
+        action="append",
+        type=_hyp_setting,
+        default=[],
+        metavar="KEY=VALUE",
+        help="a training setting for the library, the value read as YAML (repeatable); KEY one of "
+        + ", ".join(HYP_KEYS),
+    )
+    ap.add_argument(
+        "--start-names",
+        choices=("objects365",),
+        help="--model was trained on Objects365: copy its class rows for our classes it names "
+        "differently",
+    )
+    ap.add_argument(
+        "--ignore-bands",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="apply the sources' ignore/ files; auto does when there are any, on demands them",
+    )
     a = ap.parse_args()
     if not 0 < a.fraction <= 1:
         ap.error("--fraction must be above 0 and at most 1")
+    if a.save_period < 0:
+        ap.error("--save-period must be 0 or more")
+    a.hyp = dict(a.hyp)
+    if a.hyp.keys() & {"lr0", "momentum"} and a.hyp.get("optimizer", "auto") == "auto":
+        print("WARNING: the library ignores lr0 and momentum unless --hyp optimizer= names one")
     patience = _patience(a)
 
     sdg_split = a.smoke_sdg_val and not a.real
@@ -501,16 +622,23 @@ def main() -> None:
         return
     if ds_dir.exists():
         raise SystemExit(f"{ds_dir} exists; pick a new --tag or remove it")
+
+    from ultralytics import YOLO
+
+    weights = a.model or "yolo26s.pt"
+    model = YOLO(weights)
+    if a.start_names:
+        _rename_start_classes(model.model.names)  # before staging: a wrong --model stops at once
     ds_dir.mkdir(parents=True)
     stats = stage_dataset(ds_dir, sources, link=a.link, share=a.fraction)
     write_yaml(ds_dir)
     print(json.dumps(stats, indent=2))
     if stats["val"] == 0:
         raise SystemExit("no real validation images; val must be entirely real")
+    if a.ignore_bands == "on" and not stats["ignore"]:
+        raise SystemExit("--ignore-bands on, but no source has an ignore/ file for a staged photo")
+    ignore_bands = a.ignore_bands != "off" and stats["ignore"] > 0
 
-    from ultralytics import YOLO
-
-    weights = a.model or "yolo26s.pt"
     # Written before the first epoch: a resume must describe exactly this run, and a later
     # agent must be able to tell which data and arguments produced the weights.
     recipe = {
@@ -523,12 +651,15 @@ def main() -> None:
         "batch": a.batch,
         "seed": a.seed,
         "patience": patience,
+        "nms": False,
+        "hyp": a.hyp,
+        "start_names": OBJECTS365_TO_YARD if a.start_names else None,
+        "ignore_bands": ignore_bands,
         "initial_artifact": {"path": str(weights), "sha256": _sha256(Path(weights))},
         "dataset": {"path": str(ds_dir), "digest": staged_digest(ds_dir), "stats": stats},
         "created_utc": datetime.now(UTC).isoformat(),
     }
     (run_dir / "run_recipe.json").write_text(json.dumps(recipe, indent=2) + "\n", encoding="utf-8")
-    model = YOLO(weights)
     train_kwargs = {
         "data": str(ds_dir / "data.yaml"),
         "imgsz": a.imgsz,
@@ -546,16 +677,22 @@ def main() -> None:
         # silently caps the metric and warns about it, understating recall on exactly the densest
         # frames. 400 clears the observed maximum with headroom.
         "max_det": 400,
+        # Score the one-to-one head, the one the chip runs, not the library's default one-to-many.
+        "nms": False,
+        "save_period": a.save_period or -1,
+        **a.hyp,
     }
     if a.compile != "off":
         train_kwargs["compile"] = a.compile
-    model.train(trainer=yard_trainer(), **train_kwargs)
+    if a.start_names:
+        train_kwargs["cls_remap"] = True  # copies the renamed classes' rows
+    model.train(trainer=_trainer_class(ignore_bands), **train_kwargs)
     # Only a successful return writes this: an idle process or a partial CSV is not completion.
     write_receipt(run_dir, a.tag, a.epochs)
     best = _best(run_dir)
     if best is None:
         raise SystemExit(f"no best.pt under {run_dir}")
-    _finalize(a, run_dir, stats, best, weights, sdg_split)
+    _finalize(a, run_dir, recipe, best, sdg_split)
 
 
 def _best(run_dir: Path) -> Path | None:
@@ -566,7 +703,7 @@ def _best(run_dir: Path) -> Path | None:
     return candidates[0] if candidates else None
 
 
-def _finalize(a, run_dir: Path, stats: dict, best: Path, weights: str, sdg_split: bool) -> None:
+def _finalize(a, run_dir: Path, recipe: Mapping, best: Path, sdg_split: bool) -> None:
     """Validate, gate and export one completed run; safe to call again to fill a gap."""
     manifest_path = run_dir / "run_manifest.json"
     # A receipt-only finalize fills the gap; it never replaces an export that already exists.
@@ -575,7 +712,11 @@ def _finalize(a, run_dir: Path, stats: dict, best: Path, weights: str, sdg_split
     from ultralytics import YOLO
 
     model = YOLO(str(best))
-    metrics = model.val(split="val", device=a.device, verbose=False)
+    # ``best.pt`` does not remember ``nms``, so it is asked for again. A run recorded without it
+    # was trained and chosen on the one-to-many head, and is validated that way.
+    one_to_one = recipe.get("nms") is False
+    head = {"nms": False} if one_to_one else {}
+    metrics = model.val(split="val", device=a.device, verbose=False, **head)
     per_class: dict[str, dict] = {}
     per_class_error = None
     try:
@@ -601,8 +742,13 @@ def _finalize(a, run_dir: Path, stats: dict, best: Path, weights: str, sdg_split
     manifest = {
         "schema": "train-v2",
         "tag": a.tag,
-        "base_weights": str(weights),
-        "datasets": stats,
+        "base_weights": str(
+            recipe.get("initial_artifact", {}).get("path") or a.model or "yolo26s.pt"
+        ),
+        "datasets": recipe["dataset"]["stats"],
+        "head": "one-to-one" if one_to_one else "one-to-many",  # of every number below
+        "start_names": recipe.get("start_names"),
+        "ignore_bands": recipe.get("ignore_bands", False),
         "split_rule": "flat real dirs: md5(filename)%10<9 -> train; dirs with "
         "images/{train,val} keep their split; SDG train-only; "
         "val is entirely real",
@@ -620,6 +766,8 @@ def _finalize(a, run_dir: Path, stats: dict, best: Path, weights: str, sdg_split
             "fraction": a.fraction,
             "cache": a.cache,
             "patience": _patience(a),
+            "save_period": a.save_period,
+            "hyp": a.hyp,
         },
         "smoke_sdg_val": sdg_split,
         "per_class_val": per_class,
@@ -650,8 +798,6 @@ def _resume(a, run_dir: Path, ds_dir: Path, patience: int, sdg_split: bool) -> N
     if problems:
         raise SystemExit("--resume does not match the recorded run: " + "; ".join(problems))
 
-    stats = recipe["dataset"]["stats"]
-    weights = recipe.get("initial_artifact", {}).get("path") or (a.model or "yolo26s.pt")
     receipt_path = run_dir / "training_complete.json"
     receipt = (
         json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.is_file() else None
@@ -665,19 +811,24 @@ def _resume(a, run_dir: Path, ds_dir: Path, patience: int, sdg_split: bool) -> N
             return
         if best is None:
             raise SystemExit(f"{run_dir} completed but has no best.pt to finalize")
-        _finalize(a, run_dir, stats, best, weights, sdg_split)
+        _finalize(a, run_dir, recipe, best, sdg_split)
         return
 
     last = resume_checkpoint(a, run_dir)
     print(f"resuming {a.tag} from {last} at epoch {results_epochs(run_dir) + 1}")
     from ultralytics import YOLO
 
-    YOLO(str(last)).train(resume=True, trainer=yard_trainer())
+    # The checkpoint keeps the head and the settings the run was started with.
+    YOLO(str(last)).train(
+        resume=True,
+        trainer=_trainer_class(recipe.get("ignore_bands", False)),
+        save_period=a.save_period or -1,
+    )
     write_receipt(run_dir, a.tag, a.epochs)
     best = _best(run_dir)
     if best is None:
         raise SystemExit(f"no best.pt under {run_dir}")
-    _finalize(a, run_dir, stats, best, weights, sdg_split)
+    _finalize(a, run_dir, recipe, best, sdg_split)
 
 
 if __name__ == "__main__":

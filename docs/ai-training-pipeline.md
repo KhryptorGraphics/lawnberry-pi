@@ -186,7 +186,8 @@ It starts from the detector there is and learns from the photos and the recordin
 ```bash
 PY="$(python3 -m gpu_host env training)/bin/python" DATA="$(python3 -m gpu_host data)"
 python3 -m gpu_host run detector-training --wait 60 -- "$PY" -m workshop.train_detector \
-    --model LAST/weights/best.pt --real PHOTOS --real "$DATA/datasets/recordings_1" --link --epochs 30 --tag yard2
+    --model LAST/weights/best.pt --real PHOTOS --real "$DATA/datasets/recordings_1" --link --epochs 30 \
+    --hyp optimizer=MuSGD --hyp lr0=0.001 --tag yard2
 
 # does it see the cords in recordings it has not learned from?
 NEW="$DATA/models/yolo26s_yard2/weights"
@@ -196,6 +197,29 @@ PYTHONPATH=. "$PY" scripts/eval_detector.py --backend onnx --model "$NEW/best.on
     --out "$NEW/recordings.json"
 ```
 
+- **The head that counts.** Training, the choice of `best.pt`, early stopping and the manifest's recall use the
+  one-to-one head, the one the mower's chip runs. The manifest names it (`head`). `--resume` keeps the head its run was
+  started with.
+- **`--save-period N`** (10) keeps the weights of every Nth round (`weights/epochN.pt`, about 220 MB each with
+  yolo26m), so another round can be picked later. 0 keeps none.
+- **`--hyp KEY=VALUE`** (repeatable) changes a training setting of the library without changing the script; `--help`
+  lists the keys. Give `optimizer=` with `lr0=` or `momentum=`: with the library's default, `auto`, it ignores both.
+- **`--start-names objects365`** is for Objects365 start weights (`--model yolo26m-objv1-150.pt`). It copies the class
+  rows of the classes they name differently (dog is pet, potted plant is planter, shovel is tool, ...). Their bed is
+  furniture, so our flower bed starts fresh.
+- **`--ignore-bands auto|on|off`** applies the sources' `ignore/` files: boxes where a photo does not say whether a
+  class is there, so it is not learned as background. `auto` (the default) applies them when there are any, `on` refuses
+  to start without one, `off` never does.
+  - **What an ignore file is.** A data set may hold an `ignore/` folder next to `images/` and `labels/`, with the same
+    file names. A row is `class cx cy w h`, written like a label row. It does not say an object is there and does not
+    say none is: a teacher model saw something that no label has, or the photo's source does not label that class.
+  - **What the trainer does with it** (`workshop/ignore_bands.py`). The boxes move with the training photos through the
+    mixing and scaling. Inside one, the class is not trained as background; real boxes, the other classes, the
+    validation and the saved model are as without it. When the random crop leaves less than a tenth of an ignore box,
+    the library drops it and the rest is trained as background.
+  - **Why.** The photos come from sources that label different things, and the library reads every spot without a box
+    as "nothing there" for all 61 classes. Of the 155,000 training photos of December 2026, 95 of 100 say nothing
+    about signs and 97 of 100 nothing about toys.
 - **How long:** on the Thor 55 minutes a round over 155,000 photos, so 30 rounds take a day and a half. With
   `--fraction 0.3` it takes three of ten photos and every recording: half a day. Neither has been tried yet.
 - **`--link`** saves copying the photos (58 GB) when they lie on the same disk as the data folder.
