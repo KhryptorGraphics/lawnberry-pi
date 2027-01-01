@@ -71,9 +71,19 @@ The owner confirmed that Thor has full supervisory control over the mower within
 - If Thor perceives a problem requiring a stop, it must be able to issue a protective/emergency-stop request that stops mower movement and disengages the blade via the Pi 5, the Alta, or both. Either receiving controller must be able to initiate its independent safe-stop path; the receiver must not require the other computer's response before issuing the stop. Duplicate delivery must not cause unsafe behavior. Apply the appropriate existing safe-stop/latch semantics; do not invent a bypass around the local safety chain.
 - Thor may request a stop but may not directly override an onboard safety veto, authorize motion against an active inhibit, or silently clear unrelated emergency-stop conditions. Distinguish Thor's supervisory command authority from local physical ownership and independent local safety authority.
 - Define authenticated, freshness-checked command and stop delivery on both paths, command identity/deduplication, priority of safe-direction commands, acknowledgement versus verified physical outcome, and reporting of unavailable routes. A receipt or network acknowledgement is not proof that the mower or blade has stopped.
-- Keep basic independent onboard safe-stop capability functional if Thor or the external radio link is unavailable. The owner's desired policy for ongoing operations when Thor or its network connection is lost has not yet been specified; do not implement automatic continuation or resumption in that circumstance without resolving the policy.
+- Keep basic independent onboard safe-stop capability functional if Thor or the external radio link is unavailable. The owner subsequently confirmed the mandatory loss-of-Thor stop policy (CR-06). Do not implement automatic continuation or resumption on loss of supervision.
 
 **Existing-implementation conflict:** The master architecture treats Thor primarily as off-mower perception/training compute, with an optional planner/link service and advisory stereo results rather than a full operational command authority with two independently reachable onboard command paths. Update the architecture, interfaces, tests, and deployment plan accordingly. The Hailo and Alta model promotion criteria remain separate; current advisory detectors must not be represented as validated protection merely because Thor has supervisory command authority.
+
+### CR-06 — Mandatory stop on loss of Thor communication
+
+The owner confirmed that if the mower loses its HaLow communication with Thor, even while both onboard computers remain healthy, it must **stop movement and disengage the blades**. Continued onboard-autonomous mowing without Thor supervision is not an authorized mode.
+
+- Both onboard operational stacks must independently evaluate whether valid supervisory communication with Thor is available. Loss of required communication must inhibit further motion and blade engagement and initiate local safe-stop action without depending on a message from the unreachable Thor.
+- Use explicit, authenticated, fresh supervision/link-health evidence rather than merely observing Wi-Fi association or a one-time connection. Define and validate the detection deadline and actual stopping response against measured machine behavior and network conditions; do not assume a heartbeat timeout is an independently validated stopping time.
+- Prevent cached or stale Thor motion/PTO commands from continuing or restarting movement after supervision is lost.
+- Keep this fault distinct from a Pi–Alta peer fault and unrelated manual E-stop/safety inhibits. CR-02's automatic peer-fault reauthorization remains unchanged; the Thor reconnect/mission resume policy has not yet been confirmed and must not produce unexpected movement.
+- **Existing network mapping:** onboard Pi 5 → Orange Pi 4 Pro HaLow AP; onboard Alta → Pi Zero 2 W HaLow AP (also RTK base); both access the house network/Thor, with the Pi–Alta direct Ethernet link separate. Confirmed stop requirement is loss of supervisory communication with Thor. Whether loss of just one HaLow AP/link while Thor remains reachable via the other path is itself a mandatory stop condition is a distinct pending decision.
 
 ### Required behavior matrix
 
@@ -82,7 +92,8 @@ The owner confirmed that Thor has full supervisory control over the mower within
 | Both healthy | Both run their complete operational stacks concurrently; Pi 5 exclusively owns normal actuation; Alta independently evaluates control and safety. Thor may control the mower through the validated onboard command interface, primarily the Pi. |
 | Thor detects a condition requiring stop | Thor can request protective stop through Pi 5, Alta, or both; onboard safe-stop paths stop motion and disengage PTO. Receiving a duplicate stop must not cause conflicting output commands. |
 | Thor command conflicts with local safety inhibit | Local safety wins; no unauthorized motion/PTO and no bypass of an independent stop. |
-| Thor or external link lost | Local stop capability remains available; agree on the operational loss-of-Thor policy before enabling that mission behavior. |
+| Thor supervision lost, including external link loss that makes Thor unreachable | Onboard controllers initiate local motion stop and PTO disengagement without a remote command; no continued mowing. |
+| One HaLow path unavailable but another still provides verified Thor supervision | Exact individual-path fault/route failover policy remains to be confirmed. |
 | Pi fails | Alta independently requests/achieves safe motion stop, throttle idle and PTO disengagement; no continued mowing. |
 | Alta fails | Pi independently requests/achieves safe motion stop, throttle idle and PTO disengagement; no continued mowing. |
 | Both recover after peer fault | Automatically restore peer-fault authorization when validated; no manual reauthorization for that fault. |
@@ -140,6 +151,14 @@ Produce a pre-change impact summary with named owners, inputs, outputs, failure 
 - Expose Thor connectivity, current command owner, accepted/rejected commands, stop request delivery, and independently verified stop outcome using the existing telemetry/API conventions. Keep the emergency-stop and other independent safety inhibits intact; preserve the existing remote-access/security rules unless separately amended. Review authenticated network exposure as part of the design.
 - Add simulated integration, route-loss, duplicate-delivery, stale/replayed command, local safety-veto, and peer-fault tests. Validate command/stop priority and measured latency using the supported network topology before physical enablement. Do not claim the remote path is a guaranteed protective mechanism; preserve local independent stops and keep the mower disabled pending physical acceptance.
 
+### WP-02D — Implement mandatory loss-of-Thor supervision stop (CR-06)
+
+- Implement independent supervision-health evaluation on both onboard stacks using the validated Thor command/link contract, not simply network carrier or AP association. Ensure absence or expiry of required supervision causes local safe-stop initiation and inhibits motion and blade engagement, including autonomous mission commands.
+- Reconcile the Thor connectivity service, local command gates, mission/navigation stop mechanisms, peer-link protocol, HaLow services and telemetry. Trace the actual network topology and provide a clear state for Thor unavailable versus individual AP/path unavailable. Do not conflate peer-link loss with external supervision loss.
+- Define measurable, validated loss-detection, safe-stop and acknowledgement/outcome behavior. Prioritize local stop execution without waiting for failed external connectivity. Reject stale or replayed supervisory commands after a supervision interruption.
+- Test Thor service/process loss, network outage, delayed/stale supervision and link interruption while both onboard controllers remain otherwise healthy. Verify motion stop and PTO OFF requests, physical safe-state evidence in hardware acceptance, and no autonomous continuation. Test both network paths and distinguish the pending individual-path policy from total supervision loss.
+- Do not implement automatic resumption of movement or blade engagement on Thor reconnection until the owner confirms that separate recovery policy and it is validated.
+
 ### WP-03 — Implement automatic controller-fault recovery
 
 - Update the peer state machine and recovery behavior on both controllers; remove the old requirement for operator rearm solely on peer recovery.
@@ -165,7 +184,8 @@ Use repository-native tests in `tests/unit/`, `tests/integration/`, `tests/contr
 | Thor normal command through primary / alternate ingress | Only the authorized onboard controller executes physical motion; the redundant ingress does not permit competing writes or bypass local gates. |
 | Thor stop through Pi only, Alta only, and both | Each supported path independently requests stop and PTO OFF; duplicate requests are safe and actual stop outcome is not inferred from network ACK. |
 | Thor delayed, duplicated, stale or invalid command | No unauthorized actuation or clearing of safety inhibits; ordinary command replay cannot undo an active stop. |
-| Thor connection unavailable | Independent local stop logic remains functional; no unapproved automatic mission continuation/resumption. |
+| Thor connection unavailable with both onboard controllers healthy | Independent onboard loss detection initiates motion stop and blade disengagement; no local-autonomous continuation. |
+| Stale supervisory command after loss of Thor | Motion remains inhibited and PTO OFF until the appropriate recovery policy and interlocks are satisfied; stale commands cannot restart the machine. |
 | Both alive but Ethernet link partitioned | Neither side continues autonomous mowing; no conflicting commands. |
 | Stale, replayed, invalid or missing heartbeat | No false healthy state or false recovery. |
 | Stop output write fails or physical safe state is unknown | Fault remains visible; no false safe confirmation or motion permission. |
@@ -188,7 +208,7 @@ These items will be converted to requirements and work packages only after the o
 | AR-01 | Redundant actuation | Throttle redundancy is confirmed; validate steering/throttle servo multiplexer arbitration, independent PTO control and physical feedback with the hardware review. |
 | AR-02 | Physical safeguards | Revisit common-cause failure, independent hardware watchdog and physical emergency stop; existing owner decisions remain unchanged until explicitly revised. Preserve OEM interlocks. |
 | AR-08 | Redundant stack dependencies | Full software-stack and physical sensor redundancy are confirmed (including independent local IMUs); finalize exact sensor inventory, duplicate devices, accelerator-specific capabilities, resource ownership, and remaining hardware single points of failure. |
-| AR-09 | Thor link-loss policy | Determine whether loss of Thor/HaLow must stop the mower or allows an explicitly selected local-autonomy mode with both onboard controllers healthy; agree on recovery/resumption semantics. |
+| AR-09 | Thor link-loss policy | Loss of Thor supervision requires stop and PTO OFF (confirmed CR-06). Decide whether single AP/link loss with another verified path available also requires stop; agree on recovery/resumption semantics. |
 | AR-03 | Recovery | Clarify whether a mission can resume automatically, when a new motion/PTO command is permissible, and which faults require separate handling. |
 | AR-04 | Perception | Thor supervisory control and stop-request authority are confirmed; evaluate independent outdoor obstacle sensing, ground/cut-line models, blind zones and local multisensor protection. Keep current onboard detectors advisory until validated. |
 | AR-05 | Navigation | Evaluate wheel-speed and steering feedback, heading and sensor fusion, measured stopping distance and geofence margins. |
@@ -204,5 +224,6 @@ These items will be converted to requirements and work packages only after the o
 | 2027-01-01 | CR-03: The owner confirms both onboard computers must run the full operational software stack correctly, with independent control and safety execution. The Pi 5 remains the primary physical actuator authority during healthy operation. |
 | 2027-01-01 | CR-04: Owner confirms extending redundancy to physical sensors, including independent local IMUs on both onboard computers, independent processing of sensor data, and design review of the remaining redundant sensor hardware/acquisition paths. |
 | 2027-01-01 | CR-05: Thor has full supervisory command authority routed through Pi 5 primarily and/or the Alta; if Thor detects a problem it must be able to request motion stop and blade disengagement through either or both onboard controllers. Local safety vetoes and exclusive physical actuator ownership remain in force. |
+| 2027-01-01 | CR-06: Owner requires motion stop and blade disengagement on loss of communication with Thor even when Pi and Alta remain healthy. Single-path impairment and Thor reconnection/resumption rules remain to be clarified. |
 
 Continue adding owner-confirmed changes as numbered requirements, implementation work packages, and measurable acceptance criteria. Do not convert speculative recommendations into implementation requirements. Keep the original master architecture unchanged until the review is complete and the authorized changes are implemented and verified.
