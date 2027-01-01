@@ -673,3 +673,43 @@ generalise to 6.2, and the inference drawn from the extension list was wrong:
   to start without it) and `OMNI_KIT_ACCEPT_EULA=YES`.
 - **Speed is the real limit**: that single frame took **137 s** (beauty pass 132 s), so the Thor is
   usable for validation renders, not for bulk SDG. The 3080 Ti remains the throughput renderer.
+
+### The yard detector installed, its tuned conversion, and the new Alta model (2026-12-31 to 2027-01-01)
+
+The training `real_v3_full` (61 classes, corpus `real_v3n_86f3ee6a3b3d`, YOLO26m) ran 40 of its 60 rounds on the
+Thor and stopped by its rule: rounds 26, 31 and 36 were not better than round 21 (Y1 0.4234, small people and
+pets Y4s 84.12), and neither were `last.pt` (round 40) or `best.pt` (round 39). **Round 21 is the run's choice**
+and the release candidate rc2 (`real_v3_full_r21_final`), converted at level 1 on the V100 server's processors and
+scored on the Pi's chip on 31 December: 51.0 ms a picture with the one look it ships, 14.4 analyses a second in
+service, 80.5 of 100 people found against the stock model's 76.6, 94.7 children against 93.9, 79.0 pets against
+81.4 (p = 0.110, not behind), a false stop on 1 of 690 empty lawn frames against 2. **Installed on the Pi 5 on
+1 January 2027 at 00:17 CST** as the advisory stereo detector, on the owner's word of 29 December. Its gate pass
+(P4) gave no verdict: `wire` holds 4 of the 150 boxes a hard-stop class needs; person, pet and child are below
+gate at confidence 0.05 (0.906, 0.841, 0.873 against 0.98). Model card: `docs/models/yard-detector.md`.
+
+**A tuned conversion** of the same round (level 2: 4 passes of quantisation-aware fine-tuning on the V100's
+card, with the comparison layers set by name after the compiler's default picked a split layer) keeps more of
+the original model: emulated mean AP50 0.5241 against rc2's 0.5092 and the original 0.5474; at the float model's
+false alarms, hard-stop classes: 0.758 against rc2's 0.718 and 0.772. The first pass failed at fine-tuning epoch 1
+(`ne_activation_conv98`, a layer the quantised copy splits); `loss_layer_names` fixed it. Two chip passes on
+2 January decide it: it replaces rc2 only if it passes on the chip and beats it by the rule written on
+31 December (`experiments/release/RULE.md`, 22:07), which the owner approved on 1 January.
+
+**The Alta's small candidate** (`lb_alta_md_v1`): trained on the V100 (60 epochs, then 5 with 8-bit rounding: on
+its own validation mAP50-95 0.588, 0.586). Exported uint8 416 px; the `--correct 0` file passes the export check
+(98 of 100 photos agree at 0.40, 99 of 100 at 0.25; bar 95). NPU check: 93 of 99 operations on the NPU, the 6
+DEQUANTIZE at the outputs on the processor. Small people and pets: 13.1 of 100 at 8 false alarms against the
+stock SSDLite's 10.3; at 0.25 (the floor the owner approved for its test) 32.6 of 100 with a false stop on 17 of
+690 lawn photos against the stock's 47.8 with 352; at 0.40, 19.1 with 10 against 31.5 with 79. Board test after
+2 January 13:07 CST. Model card: `docs/models/alta-candidate.md`.
+
+**The ground-type model on the chip** (`ground_v1`, `docs/models/ground-type.md`): compiled level 2 and scored
+on 1 January: no-go ground called drivable 5.77 % against the ONNX's 6.11 %, mean IoU 0.734 against 0.735; 22.0 ms
+a picture alone, 12.6 / 12.6 a second beside the detector in service. Not in service: the camera service holds
+one model.
+
+**Wire and hoses, measured on the processors** (1 January): a wire test set adds 150 drawn and 77 real (public)
+cord boxes to E's 4; the original model finds 73 of 150 drawn but 1 of 77 real. On the 23 real held-out hoses
+the kept rounds find 0 by name, except round 36, `last.pt` and `best.pt`, which find 1 of 23; the trial training
+`real_v4b_paste_v1` (V100) was dropped by its rule at round 6 (small people and pets 78.97 against 81.03) and no
+loose-thing gain was measured (p = 0.248).

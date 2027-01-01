@@ -1,18 +1,17 @@
 # AI Architecture - LawnBerry Pi Autonomous Mowing System
 
-> **Cameras and accelerators (owner, 2026-12-07):** the USB stereo camera (ELP-USB960P2CAM-V90) feeds the Hailo-8L, whose detector is YOLO26s (`zoo-yolo26s-coco`, `data/hailo/detector.hef`); it analyses the left eye (1280x960) of every stereo pair. The Pi Camera v2 (IMX219, CSI) stream feeds the Libre Alta's NPU detector, SSDLite MobileDet through Mesa's Teflon delegate (`docs/npu-detector.md`). The two detectors run different models on different cameras. `lawnberry-camera.service` opens both cameras and the Hailo; the backend reads the stereo camera over its socket (`stereo_status`, `get_stereo_frame`) and never opens the device. Measured on the Pi, 2026-12-07: 27.7 analyses/s from the 30 fps camera, 22-23 ms per Hailo inference, with the CSI stream streaming at the same time. The dashboard's stereo card opens on a depth view (`docs/stereo-depth.md`): a relative disparity map the camera service computes from the same pair, on demand, for the operator. Neither detector nor the VLA reads it.
+> **Cameras and accelerators (owner, 2026-12-07):** the USB stereo camera (ELP-USB960P2CAM-V90) feeds the Hailo-8L, whose detector is the yard detector (`real_v3_full_r21_final`, `docs/models/yard-detector.md`) since 1 January 2027 (`data/hailo/detector.hef`); it analyses the left eye (1280x960) of every stereo pair. The Pi Camera v2 (IMX219, CSI) stream feeds the Libre Alta's NPU detector, SSDLite MobileDet through Mesa's Teflon delegate (`docs/npu-detector.md`). The two detectors run different models on different cameras. `lawnberry-camera.service` opens both cameras and the Hailo; the backend reads the stereo camera over its socket (`stereo_status`, `get_stereo_frame`) and never opens the device. Measured on the Pi, 2026-12-07, with the stock YOLO26s (COCO) model that ran then: 27.7 analyses/s from the 30 fps camera, 22-23 ms per Hailo inference, with the CSI stream streaming at the same time. With the yard detector (one look, since 1 January 2027): 51.0 ms a picture, 14.4 analysed pictures a second at the install (`docs/models/yard-detector.md`). The dashboard's stereo card opens on a depth view (`docs/stereo-depth.md`): a relative disparity map the camera service computes from the same pair, on demand, for the operator. Neither detector nor the VLA reads it.
 
 ## Overview
 
 The mower's AI today is two advisory object detectors. The code can also drive from a Vision-Language-Action (VLA) model on the Hailo-8L, but no VLA model has been trained, so AI mode cannot start on the mower.
 
-| Model | State on 2026-12-29 |
+| Model | State on 2027-01-01 |
 |-------|---------------------|
-| YOLO26s (COCO) on the Pi's Hailo-8L | running |
-| SSDLite MobileDet (COCO) on the Alta's NPU | running |
-| Yard detector, 61 classes (`alta-npu-detections.md`) | trained; converted for the Hailo-8L and scored on the Pi's chip (`autonomy-toolchain-matrix.md`, "The final model on the chip"); runs nowhere |
+| Yard detector, 61 classes, `real_v3_full_r21_final` (`docs/models/yard-detector.md`) | **running on the Pi's Hailo-8L since 1 January 2027 00:17 CST, advisory only**; advisory grade, P4 no verdict (`wire` has 4 of 150 boxes) |
+| SSDLite MobileDet (COCO) on the Alta's NPU | running; a small candidate (`docs/models/alta-candidate.md`) passed its export check and waits for its board test |
 | Cut-line segmenter (`alta-cutline.md`) | trained on public data; not installed |
-| Ground-type model (below) | trained and scored on held-out pictures; not compiled for the Hailo; runs nowhere |
+| Ground-type model, `ground_v1` (`docs/models/ground-type.md`) | trained, compiled for the Hailo-8L and scored on the Pi's chip (22.0 ms a picture, beside the detector 12.6 / 12.6 a second); not in service: the camera service holds one model |
 | VLA (below) | not trained; code only |
 
 ## Architecture Diagram
@@ -248,7 +247,11 @@ pictures of 9 public sources, each at its own size. The report is
   other (733 pictures of 2 recordings) gives 2.3 %.
 
 `workshop/train_ground.py` is the same training for either GPU machine (`docs/gpu-machines.md`).
-Nothing steers or stops by the mask, and it is not compiled for the Hailo.
+**On the Pi's chip** (1 January 2027, `experiments/ground_hef/REPORT.md`): the chip's scores match the
+ONNX (no-go ground called drivable 5.77 % against 6.11 %, mean IoU 0.734 against 0.735); it takes 22.0 ms
+a picture alone and 12.6 / 12.6 a second beside the detector in service, one thread in turn. Nothing
+steers or stops by the mask, and it is not in service: the camera service holds one model today
+(`docs/models/ground-type.md`).
 
 ### Confidence limits per class
 

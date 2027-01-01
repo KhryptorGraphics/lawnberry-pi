@@ -8,15 +8,20 @@ per inference as measured on the Alta on 2026-12-07. A `class_id` is an index in
 list of names; the datagram says which list that is, and only from that list does the Pi name
 the box ([Names](#names)).
 
-**The yard detector is not on the Alta yet**: it is in training (2026-12-24). The program can run it:
-`alta_npu/detector.py` recognises it by its six `one2one` head tensors and decodes them with
-`yard_perception/yolo26.py`. In the training environment of a GPU machine (`docs/gpu-machines.md`),
-`python -m workshop.export_detector tflite --tag <run tag>` writes `best_640.tflite` and
-`yard_classes.txt` beside the run's weights: copy both to `/opt/lawnberry-npu/models/` and
-name them as `model` and `labels` in `/etc/lawnberry/npu.json`. Until then that file, the shipped
-`systemd/alta-npu/npu.json` and the code's defaults name the COCO model, which `build-rootfs.sh`
-installs. A configured file that is not there is reported as `detector_problem` in the status file,
-and no detections reach the Pi (`docs/npu-detector.md`).
+**The yard detector is not on the Alta.** The 61-class yard model (`docs/models/yard-detector.md`) runs on
+the Pi's Hailo-8L, not here. A small candidate of its own for this NPU (`lb_alta_md_v1`,
+`docs/models/alta-candidate.md`: person and child as one class, and pet; it does not detect hoses or the other
+yard classes) passed its export check (98 and 99 of 100 photos against the trained model) and waits for its
+board test after the Alta's quiet week (2 January 2027, 13:07 CST); the stock SSDLite MobileDet runs here until
+then. It is a quantised graph (93 of 99 operations on the NPU) and decodes through the same `one2one` head
+path (`yard_perception/yolo26.py`). Separately, the 61-class yard model, made of a network without quantised
+convolutions, would run on the processor: `alta_npu/detector.py` recognises it by its six `one2one` head tensors.
+In the training environment of a GPU machine (`docs/gpu-machines.md`), `python -m workshop.export_detector
+tflite --tag <run tag>` writes `best_640.tflite` and `yard_classes.txt` beside the run's weights: copy both to
+`/opt/lawnberry-npu/models/` and name them as `model` and `labels` in `/etc/lawnberry/npu.json`. Until then
+that file, the shipped `systemd/alta-npu/npu.json` and the code's defaults name the COCO model, which
+`build-rootfs.sh` installs. A configured file that is not there is reported as `detector_problem` in the status
+file, and no detections reach the Pi (`docs/npu-detector.md`).
 
 **It will be slow there.** The NPU computes quantised convolutions, and this model has none, so the Alta's
 processor does the work. From the COCO model's times on the Alta and on the Thor, yolo26m, the size in

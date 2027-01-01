@@ -27,7 +27,7 @@ drives it.
 `ssdlite_mobiledet_coco_qat_postprocess.tflite` (SSDLite MobileDet, COCO, quantisation-aware
 trained, uint8 input 320 x 320, with the `TFLite_Detection_PostProcess` op) and its
 `coco_labels.txt`, from the Coral test data. This is what the Alta runs today and what a new board
-starts with. The yard detector (`alta-npu-detections.md`) is in training and not on the Alta. SHA-256:
+starts with. The yard detector (`alta-npu-detections.md`) runs on the Pi's Hailo-8L since 1 January 2027 (`docs/models/yard-detector.md`); a small Alta candidate (`docs/models/alta-candidate.md`) waits for its board test after the quiet week, not installed. SHA-256:
 
 | File | SHA-256 |
 |---|---|
