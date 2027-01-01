@@ -2775,3 +2775,16 @@ journal entries of 26 December keep their wording.
 
 Measured the same evening with the head the chip gets, on the same weights: 65 of 100 small people and animals found with one
 look and 79 with two, at 8 false stops on 690 lawn photos, the same as with the other head.
+
+## 2027-01-02 - Master architecture document
+
+A single reference for the whole system was written at `docs/MASTER_ARCHITECTURE.md`: platform and hardware wiring
+(`config/tractor.yaml`, `spec/hardware.yaml`), the process architecture and the startup order (`backend/src/main.py`
+`lifespan`), the safety chain (the one E-stop latch in `safety/estop_handler.py`, the two-source watchdog, the 18-gate
+list of `services/tractor_gates.py` in order), the backend layout and conventions, telemetry and persistence, drivers
+and sensors, the Pi–Alta direct link (ports 47800–47803, HMAC rules) and the Alta programs, the three perception tiers
+and model inventory (`docs/models/`), the release rule and training pipeline, the operator surface (frontend, panels,
+design dialects), the two-property rule, build/test/CI gates, deployment and runbooks, invariants a newcomer must
+know, and the state on 2 January 2027 from `main` `d4593775`. It was written with three parallel read-only
+subsystem inspections plus direct reading of the safety, tractor-gate, persistence and config sources. No code or
+behaviour changed.
