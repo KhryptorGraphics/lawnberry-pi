@@ -68,9 +68,9 @@ precedent for exactly this.
 | `data/real/coco_yard/images/train`, `labels/train` | **84,019 images / labels** converted from train2017 | complete |
 | `data/real/bremen/grassseghb.zip` | 29.4 GB | incomplete; no download running |
 
-The yard detector (`datasets/real_v2_8c9b4e7e80b0` and its successor `real_v3n_86f3ee6a3b3d`, 155,102 training photos, none
-synthetic) also draws on sets this page does not list (Open Images, Visual Genome, ADE20K,
-camera-trap and litter photos); their licences are not recorded here.
+The yard detector (`datasets/real_v2_8c9b4e7e80b0`: 155,102 training photos, none synthetic; its successor
+`real_v3n_86f3ee6a3b3d`: 208,562 training photos, 3,908 of them drawn cords) also draws on sets this page does not
+list (Open Images, Visual Genome, ADE20K, camera-trap and litter photos); their licences are not recorded here.
 
 Converted instance counts (val2017, after dropping the 66 unmapped categories):
 

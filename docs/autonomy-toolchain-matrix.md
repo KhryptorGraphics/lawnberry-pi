@@ -692,8 +692,8 @@ card, with the comparison layers set by name after the compiler's default picked
 the original model: emulated mean AP50 0.5241 against rc2's 0.5092 and the original 0.5474; at the float model's
 false alarms, hard-stop classes: 0.758 against rc2's 0.718 and 0.772. The first pass failed at fine-tuning epoch 1
 (`ne_activation_conv98`, a layer the quantised copy splits); `loss_layer_names` fixed it. Two chip passes on
-2 January decide it: it replaces rc2 only if it passes on the chip and beats it by the owner-approved rule of
-1 January.
+2 January decide it: it replaces rc2 only if it passes on the chip and beats it by the rule written on
+31 December (`experiments/release/RULE.md`, 22:07), which the owner approved on 1 January.
 
 **The Alta's small candidate** (`lb_alta_md_v1`): trained on the V100 (60 epochs, then 5 with 8-bit rounding: on
 its own validation mAP50-95 0.588, 0.586). Exported uint8 416 px; the `--correct 0` file passes the export check
@@ -709,6 +709,7 @@ a picture alone, 12.6 / 12.6 a second beside the detector in service. Not in ser
 one model.
 
 **Wire and hoses, measured on the processors** (1 January): a wire test set adds 150 drawn and 77 real (public)
-cord boxes to E's 4; the original model finds 73 of 150 drawn but 1 of 77 real. For 23 real held-out hoses every
-kept round finds 0 by name; the trial training `real_v4b_paste_v1` (V100) was dropped by its rule at round 6
-(small people and pets 78.97 against 81.03) and no loose-thing gain was measured (p = 0.248).
+cord boxes to E's 4; the original model finds 73 of 150 drawn but 1 of 77 real. On the 23 real held-out hoses
+the kept rounds find 0 by name, except round 36, `last.pt` and `best.pt`, which find 1 of 23; the trial training
+`real_v4b_paste_v1` (V100) was dropped by its rule at round 6 (small people and pets 78.97 against 81.03) and no
+loose-thing gain was measured (p = 0.248).

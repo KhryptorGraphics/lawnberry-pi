@@ -6,9 +6,11 @@ MobileDet (COCO) runs there today.
 
 ## What it is
 
-- A small detector for the Alta's NPU: class order `person` (person and child as one), `pet`, `wildlife` (never
-  taught), `hose`, `sprinkler_head` - the first names of the yard list, so board and Pi name a box as they are.
-  uint8 input 416 x 416, stretched as the Alta's camera does it, 2,945 M multiply-adds a frame.
+- A small detector for the Alta's NPU that detects **person and child as one class, and pet**, only: class order
+  `person` (person and child as one), `pet`, `wildlife`, `hose`, `sprinkler_head` - the first names of the yard
+  list, so board and Pi name a box as they are. Outputs 2 (`wildlife`), 3 (`hose`) and 4 (`sprinkler_head`) were
+  never taught and are not counted (`research/alta_small/RULES.md`, 31 December 01:36). uint8 input 416 x 416,
+  stretched as the Alta's camera does it, 2,945 M multiply-adds a frame.
 - Trained on the V100 server (60 epochs, then 5 with 8-bit rounding: QAT), on corpus `real_v3n_86f3ee6a3b3d`
   (labels person = person and child, pet = pet and wildlife-as-ignore; the view `research/alta_small/view/`,
   digest `00405944bb2d2a3d...`). On its own validation mAP50-95: 0.588 before QAT, 0.586 after.
